@@ -7,12 +7,24 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .merge_window import inspect_input, preview_page
-from .path_policy import DEFAULT_WORKSPACE, PathDenied, safe_path
+from .merge_window import confirm_replacement, inspect_input, preview_page
+from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied, safe_path
 from .pdf_assembly import recheck_selection, selection_state, stage_split
+from .session import _selection_identity
 
 
-def split_copy(item, after, destination, confirm):
+class OriginalKept(OSError):
+    """The split succeeded and the original could not be removed."""
+
+
+def _check_removal(source, identity):
+    policy = AccessPolicy.load()
+    policy.check(source.parent, write=True)
+    if _selection_identity(policy.check(source, write=True)) != identity:
+        raise PathDenied("The selected original changed.")
+
+
+def split_copy(item, after, destination, confirm, *, replace=False):
     source, identity, count = item
     if os.name != "nt":
         raise PathDenied("Saving split PDFs currently requires Windows.")
@@ -22,9 +34,13 @@ def split_copy(item, after, destination, confirm):
     inputs, (target,) = state
     if inputs != ((source, identity),):
         raise PathDenied("The selected PDF changed. Choose it again.")
+    if replace:
+        _check_removal(source, identity)
     if not confirm(target):
         return None
     recheck_selection(state)
+    if replace:
+        _check_removal(source, identity)
     # Stage both parts on the destination volume and expose them together.
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".veyl-split-") as folder:
         staging = Path(folder)
@@ -36,7 +52,15 @@ def split_copy(item, after, destination, confirm):
         stage_split(snapshot, parts / "Part 1.pdf", parts / "Part 2.pdf", after)
         recheck_selection(state)
         # Windows rename refuses to replace an existing destination.
+        if replace:
+            _check_removal(source, identity)
         os.rename(safe_path(parts), target)
+        if replace:
+            try:
+                _check_removal(source, identity)
+                source.unlink()
+            except (OSError, ValueError) as exc:
+                raise OriginalKept(f"Both parts were saved in {target}. Original removal failed: {exc}") from exc
     return target
 
 
@@ -68,6 +92,9 @@ class SplitWindow:
         self.ranges.pack()
         self.save_button = ttk.Button(panel, text="Save both parts…", command=self.save, state="disabled")
         self.save_button.pack(anchor="e", pady=8)
+        self.replace_button = ttk.Button(panel, text="Replace original with both parts…",
+                                         command=lambda: self.save(replace=True), state="disabled")
+        self.replace_button.pack(anchor="e")
         self.cut.trace_add("write", self.update_ranges)
 
     def browse(self):
@@ -115,11 +142,13 @@ class SplitWindow:
         if 1 <= after < count:
             self.ranges.configure(text=f"Part 1 · pages 1–{after}     Part 2 · pages {after + 1}–{count}")
             self.save_button.configure(state="normal")
+            self.replace_button.configure(state="normal")
         else:
             self.ranges.configure(text=f"Enter a page from 1 to {count - 1}.")
             self.save_button.configure(state="disabled")
+            self.replace_button.configure(state="disabled")
 
-    def save(self):
+    def save(self, *, replace=False):
         item = self.item
         if item is None:
             return
@@ -131,9 +160,14 @@ class SplitWindow:
             return
         destination = Path(parent) / f"{item[0].stem} - Split"
         def confirm(target):
+            if replace:
+                return confirm_replacement("Replace original", f"{ranges}\n\nSave both parts in {target} and permanently remove {item[0]}?")
             return messagebox.askyesno("Confirm split", f"{ranges}\n\nSave both PDFs in a new folder?\n{target}")
         try:
-            result = split_copy(item, after, destination, confirm)
+            result = split_copy(item, after, destination, confirm, replace=replace)
+        except OriginalKept as exc:
+            messagebox.showwarning("Both parts saved", str(exc))
+            return
         except Exception as exc:
             messagebox.showerror("Could not save split PDFs", str(exc))
             return

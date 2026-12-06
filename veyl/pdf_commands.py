@@ -33,7 +33,7 @@ def _path(token, policy, workspace, write=False):
     return policy.check(Path(workspace) / value, write=write)
 
 
-def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None):
+def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None, choose_save=None):
     text = text.strip()
     workspace = DEFAULT_WORKSPACE if workspace is None else workspace
     policy = AccessPolicy.load() if policy is None else policy
@@ -101,8 +101,14 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
             if name != "pdf_page_count":
                 suffix = {"pdf_rotate": "rotated", "pdf_remove": "removed",
                           "pdf_insert": "inserted", "pdf_extract": "extracted"}[name]
-                dest = (_path(parts["destination"], policy, workspace, write=True)
-                        if parts.get("destination") else
+                replace = False
+                if choose_save and not parts.get("destination"):
+                    choice = choose_save(source)
+                    if choice is None:
+                        return "PDF edit cancelled."
+                    replace = choice == "replace"
+                dest = (source if replace else _path(parts["destination"], policy, workspace, write=True)
+                        if replace or parts.get("destination") else
                         policy.check(source.with_name(f"{source.stem}_{suffix}.pdf"), write=True))
                 args["destination"] = str(dest)
                 if name == "pdf_insert":
@@ -111,6 +117,9 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
                 for key in ("page", "angle", "start", "end"):
                     if key in parts:
                         args[key] = int(parts[key])
+                if replace:
+                    from .pdf_tools import replace_pdf_edit
+                    return replace_pdf_edit(name, args)
             result = execute(name, args)
             if "error" in result:
                 return str(result["error"])
@@ -145,7 +154,7 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
                 if "{" + key + "}" in template and type(data.get(key)) is not int:
                     raise ValueError()
             data["target"] = "it" if target == "it" else '"' + target + '"'
-            return run_pdf_command(template.format(**data), execute, context, policy, workspace)
+            return run_pdf_command(template.format(**data), execute, context, policy, workspace, choose_save=choose_save)
         except Exception:
             return "Please clarify the PDF operation, target and page numbers."
     # Refuse unsupported page edits instead of letting the filesystem model

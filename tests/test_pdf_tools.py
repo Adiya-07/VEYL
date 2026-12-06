@@ -265,3 +265,47 @@ class PdfTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "changed"):
             split_copy(item, 2, other, change_input)
         self.assertFalse(other.exists())
+
+    def test_replace_merge_only_changes_selected_original(self):
+        from veyl.merge_window import inspect_input, merge_copy
+        other = self.root / "other.pdf"
+        other.write_bytes(self.original)
+        self.make_pdf(widths=(800,))
+        items = [inspect_input(self.source), inspect_input(other)]
+        self.assertIsNone(merge_copy(items, self.source, lambda *_: False, replace=True))
+        self.assertEqual(self.pages(self.source.name), [(800, 0)])
+        merge_copy(items, self.source, lambda *_: True, replace=True)
+        self.assertEqual(self.pages(self.source.name), [(n, 0) for n in (800, 100, 200, 300, 400)])
+        self.assertEqual(other.read_bytes(), self.original)
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory publication")
+    def test_replace_split_removes_original_only_after_publishing_both(self):
+        from veyl.split_window import OriginalKept, inspect_input, split_copy
+        item = inspect_input(self.source)
+        dest = self.root / "Split"
+        with patch("veyl.split_window.os.rename", side_effect=OSError("destination locked")):
+            with self.assertRaises(OSError):
+                split_copy(item, 2, dest, lambda _: True, replace=True)
+        self.assertEqual(self.source.read_bytes(), self.original)
+        self.assertFalse(dest.exists())
+        with patch.object(Path, "unlink", side_effect=OSError("source locked")):
+            with self.assertRaises(OriginalKept):
+                split_copy(item, 2, dest, lambda _: True, replace=True)
+        self.assertEqual(self.source.read_bytes(), self.original)
+        self.assertTrue((dest / "Part 2.pdf").is_file())
+        split_copy(item, 2, self.root / "Second split", lambda _: True, replace=True)
+        self.assertFalse(self.source.exists())
+        self.assertEqual(self.pages("Second split/Part 2.pdf"), [(300, 0), (400, 0)])
+
+    def test_edit_replacement_requires_typed_confirmation(self):
+        def edit():
+            return run_pdf_command("remove page 2 from report.pdf", self.context.execute,
+                                   self.context, self.policy, self.root,
+                                   choose_save=lambda _: "replace")
+        with patch("builtins.input", return_value="y"):
+            self.assertIn("cancelled", edit())
+        self.assertEqual(self.source.read_bytes(), self.original)
+        with patch("builtins.input", return_value="replace_pdf"):
+            self.assertIn("Replaced:", edit())
+        self.assertEqual(self.pages("report.pdf"), [(100, 0), (300, 0), (400, 0)])
+        self.assertFalse((self.root / "report_removed.pdf").exists())

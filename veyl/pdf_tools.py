@@ -1,4 +1,4 @@
-"""Page-level PDF tools. The original is never edited in place."""
+"""Page-level PDF tools. Page edits stage and verify the result before saving."""
 from pathlib import Path
 from pypdf import PdfReader, PdfWriter
 from .editing import transform_file
@@ -56,9 +56,12 @@ def _signature(page):
     return (int(page.rotation) % 360, tuple(page.mediabox))
 
 
-def _export(source, destination, mode, first, last=None, angle=None):
+def _export(source, destination, mode, first, last=None, angle=None, *, replace_identity=None):
     name = {"rotate": "pdf_rotate", "remove": "pdf_remove", "extract": "pdf_extract", "insert": "pdf_insert"}[mode]
-    args = prepare_paths(name, {"source": source, "destination": destination}, AccessPolicy.load())
+    if replace_identity is None:
+        args = prepare_paths(name, {"source": source, "destination": destination}, AccessPolicy.load())
+    else:
+        args = {"source": source, "destination": source}
     _check_size(Path(args["source"]))
     expected = []
 
@@ -115,7 +118,25 @@ def _export(source, destination, mode, first, last=None, angle=None):
         with output.open("rb") as stream:
             return bool(expected) and [_signature(p) for p in _reader(stream).pages] == expected
 
-    return transform_file(args["source"], args["destination"], transform, validate)
+    return transform_file(args["source"], args["destination"], transform, validate, replace_identity=replace_identity)
+
+
+def replace_pdf_edit(name, args):
+    """Trusted terminal entry point for explicit destructive confirmation."""
+    from .editing import _check_paths
+    from .permissions import confirm
+    from .session import _selection_identity
+
+    source, _ = _check_paths(args["source"], args["source"], replace=True)
+    identity = _selection_identity(source)
+    if not confirm("replace_pdf", {"original": str(source), "edit": name}, RiskTier.DESTRUCTIVE):
+        return "Replacement cancelled."
+    mode = name.removeprefix("pdf_")
+    first_key = {"insert": "position", "extract": "start"}.get(mode, "page")
+    last = args.get("pages", args.get("end"))
+    result = _export(source, source, mode, args[first_key], last, args.get("angle"),
+                     replace_identity=identity)
+    return f"Replaced: {result}"
 
 
 def pdf_insert(source, destination, position, pages):

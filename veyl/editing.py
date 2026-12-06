@@ -1,4 +1,4 @@
-"""Internal non-destructive single-input/single-output editing transaction.
+"""Internal single-input PDF and file editing transaction.
 
 Only trusted Python tool implementations may supply transform/validate callbacks.
 Callers must obtain user approval through the shared executor before invoking this
@@ -14,7 +14,7 @@ from .publication import _publish_new
 from .undo import _fingerprint
 
 
-def _check_paths(source, destination):
+def _check_paths(source, destination, *, replace=False):
     policy = AccessPolicy.load()
     source = policy.check(source)
     destination = policy.check(destination, write=True)
@@ -23,13 +23,16 @@ def _check_paths(source, destination):
         raise PathDenied("An existing regular input file is required.")
     if not destination.parent.is_dir():
         raise PathDenied("An existing approved output directory is required.")
-    if source == destination or destination.exists():
+    if replace:
+        if source != destination:
+            raise PathDenied("Replacement must target the selected original.")
+    elif source == destination or destination.exists():
         raise PathDenied("Choose a new output filename; overwriting is forbidden.")
     return source, destination
 
 
-def transform_file(source, destination, transform, validate):
-    """Transform a staged snapshot; validate and publish a new output only.
+def transform_file(source, destination, transform, validate, *, replace_identity=None):
+    """Transform a staged snapshot; validate and publish the result.
 
     transform(snapshot, output) must create and close a new output file.
     validate(output) must return exactly True for a valid format/result.
@@ -38,7 +41,12 @@ def transform_file(source, destination, transform, validate):
     """
     if not callable(transform) or not callable(validate):
         raise TypeError("Trusted transform and validation callbacks are required.")
-    source, destination = _check_paths(source, destination)
+    from .session import _selection_identity
+
+    replace = replace_identity is not None
+    source, destination = _check_paths(source, destination, replace=replace)
+    if replace and _selection_identity(source) != replace_identity:
+        raise PathDenied("The selected original changed.")
     before = _fingerprint(source)
 
     # Work beside the destination so final publication is on the same volume.
@@ -47,7 +55,7 @@ def transform_file(source, destination, transform, validate):
         stage = safe_path(Path(tmp))
         snapshot = stage / ("input" + source.suffix)
         output = stage / ("output" + destination.suffix)
-        if _check_paths(source, destination) != (source, destination):
+        if _check_paths(source, destination, replace=replace) != (source, destination):
             raise PathDenied("Input or output path changed.")
         with source.open("rb") as original, snapshot.open("xb") as working:
             shutil.copyfileobj(original, working)
@@ -67,11 +75,16 @@ def transform_file(source, destination, transform, validate):
             os.fsync(stream.fileno())
 
         # Re-read policy and verify source again after the potentially slow edit.
-        if _check_paths(source, destination) != (source, destination):
+        if _check_paths(source, destination, replace=replace) != (source, destination):
             raise PathDenied("Input or output path changed.")
         if _fingerprint(source) != before:
             raise PathDenied("Original changed during editing. Output not saved.")
         if _fingerprint(output) != fingerprint:
             raise PathDenied("Staged output changed before saving.")
-        _publish_new(output, destination)
+        if replace:
+            if _selection_identity(source) != replace_identity:
+                raise PathDenied("The selected original changed.")
+            os.replace(output, destination)
+        else:
+            _publish_new(output, destination)
         return str(destination)

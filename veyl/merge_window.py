@@ -6,7 +6,7 @@ import sys
 import tempfile
 import tkinter as tk
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied, safe_path
 from .pdf_assembly import recheck_selection, selection_state, stage_merge
@@ -31,16 +31,16 @@ def inspect_input(value):
     return path, identity, count
 
 
-def merge_copy(items, output, confirm):
+def merge_copy(items, output, confirm, *, replace=False):
     if len(items) < 2 or Path(output).suffix.lower() != ".pdf":
         raise PathDenied("Choose at least two PDFs and a new PDF filename.")
-    state = selection_state([item[0] for item in items], [output])
+    state = selection_state([item[0] for item in items], [output], replace=replace)
     inputs, (target,) = state
     if inputs != tuple((path, identity) for path, identity, _ in items):
         raise PathDenied("A selected file changed. Remove it and add it again.")
     if not confirm(inputs, target):
         return None
-    recheck_selection(state)
+    recheck_selection(state, replace=replace)
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".veyl-merge-") as folder:
         snapshots = []
         for i, (path, identity) in enumerate(inputs):
@@ -49,11 +49,14 @@ def merge_copy(items, output, confirm):
             snapshot = Path(folder) / f"{i}.pdf"
             shutil.copyfile(path, snapshot)
             snapshots.append(snapshot)
-        recheck_selection(state)
+        recheck_selection(state, replace=replace)
         staged = Path(folder) / "merged.pdf"
         stage_merge(snapshots, staged)
-        recheck_selection(state)
-        _publish_new(safe_path(staged), target)
+        recheck_selection(state, replace=replace)
+        if replace:
+            os.replace(safe_path(staged), target)
+        else:
+            _publish_new(safe_path(staged), target)
     return target
 
 
@@ -65,6 +68,10 @@ def preview_page(path, identity, page):
     data = subprocess.run(command, capture_output=True, check=True, timeout=12,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     return tk.PhotoImage(data=data, format="PPM")
+
+
+def confirm_replacement(title, details):
+    return simpledialog.askstring(title, f"{details}\n\nType REPLACE to confirm.") == "REPLACE"
 
 
 class MergeWindow:
@@ -96,6 +103,9 @@ class MergeWindow:
             ttk.Button(nav, text=label, command=lambda d=step: self.preview(self.page+d)).pack(side="left")
         self.save_button = ttk.Button(panel, text="Save merged copy…", command=self.save)
         self.save_button.pack(anchor="e", pady=8)
+        self.replace_button = ttk.Button(panel, text="Replace selected original…",
+                                         command=lambda: self.save(replace=True))
+        self.replace_button.pack(anchor="e")
         self.refresh(0)
 
     def index(self):
@@ -123,6 +133,7 @@ class MergeWindow:
             self.files.selection_set(i)
             self.files.see(i)
         self.save_button.configure(state="normal" if len(self.items) >= 2 else "disabled")
+        self.replace_button.configure(state="normal" if len(self.items) >= 2 else "disabled")
         self.preview(1)
 
     def move(self, delta):
@@ -156,16 +167,25 @@ class MergeWindow:
             label += f" • Preview unavailable ({exc})"
         self.caption.configure(text=label)
 
-    def save(self):
-        dest = filedialog.asksaveasfilename(initialdir=self.items[0][0].parent, initialfile="Merged.pdf",
+    def save(self, *, replace=False):
+        if replace:
+            index = self.index()
+            if index is None:
+                messagebox.showerror("Select an original", "Select the PDF you want the merged file to replace.")
+                return
+            dest = self.items[index][0]
+        else:
+            dest = filedialog.asksaveasfilename(initialdir=self.items[0][0].parent, initialfile="Merged.pdf",
                                             defaultextension=".pdf", filetypes=[("PDF documents", "*.pdf")])
         if not dest:
             return
         def confirm(inputs, target):
             order = "\n".join(f"{i}. {p}" for i, (p, _) in enumerate(inputs, 1))
+            if replace:
+                return confirm_replacement("Replace original", f"{order}\n\nReplace {target} with the merged PDF? The other inputs stay in place.")
             return messagebox.askyesno("Confirm merge order", f"{order}\n\nSave a new copy at {target}?")
         try:
-            result = merge_copy(self.items, dest, confirm)
+            result = merge_copy(self.items, dest, confirm, replace=replace)
         except Exception as exc:
             messagebox.showerror("Could not merge PDFs", str(exc))
             return
