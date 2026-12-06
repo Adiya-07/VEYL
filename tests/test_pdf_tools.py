@@ -405,3 +405,32 @@ class PdfTests(unittest.TestCase):
         self.assertEqual(self.pages("cover_merged.pdf"), [(n, 0) for n in (100, 200, 300, 400, 500)])
         self.assertIn("Saved:", self.advanced("merge report.pdf and cover.pdf save as reversed.pdf"))
         self.assertEqual(self.pages("reversed.pdf"), [(n, 0) for n in (500, 100, 200, 300, 400)])
+
+    def test_lossless_compression_saves_only_a_smaller_verified_copy(self):
+        from pypdf.generic import DecodedStreamObject, NameObject
+        writer = PdfWriter()
+        page = writer.add_blank_page(100, 200)
+        stream = DecodedStreamObject()
+        stream.set_data(b"q 1 0 0 1 0 0 cm Q\n" * 5000)
+        page[NameObject("/Contents")] = writer._add_object(stream)
+        writer.write(self.source)
+        original_bytes = self.source.read_bytes()
+        confirmations = []
+
+        def approve(request):
+            confirmations.append(request)
+            return "y"
+
+        self.assertIn("cancelled", self.advanced("compress report.pdf", lambda _: None))
+        self.assertFalse((self.root / "report_compressed.pdf").exists())
+        self.assertIn("Saved:", self.advanced("compress report.pdf", approve))
+        compressed = self.root / "report_compressed.pdf"
+        self.assertLess(compressed.stat().st_size, len(original_bytes))
+        self.assertEqual(self.source.read_bytes(), original_bytes)
+        self.assertIn("original_size", confirmations[0].plan)
+        self.assertIn("compressed_size", confirmations[0].plan)
+        with compressed.open("rb") as output:
+            self.assertEqual(PdfReader(output).pages[0].get_contents().get_data(), stream.get_data())
+        self.assertIn("did not make", self.advanced("compress report_compressed.pdf", approve))
+        self.assertEqual(len(confirmations), 1)
+        self.assertFalse((self.root / "report_compressed_compressed.pdf").exists())

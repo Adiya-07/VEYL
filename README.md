@@ -205,5 +205,6 @@ Open **VEYL.cmd** for one window with file commands, PDF tools, Photos to PDF, a
 - `extract pages 1, 3 and 7-10 from report.pdf`.
 - `rearrange pages of report.pdf in order 3, 1, 2`.
 - `split report.pdf after page 2`.
+- `compress report.pdf` to compare sizes and save a smaller lossless copy when possible.
 
 The PDF commands confirm changes and export copies. Images use PNG or JPEG. Photos to PDF keeps the displayed order, with one photo per page. Resize Image keeps the aspect ratio. The window runs locally with Python and the project dependencies. PDF previews use Poppler's pdftoppm.

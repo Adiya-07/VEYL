@@ -6,6 +6,7 @@ from pypdf.errors import PdfReadError
 from .language import _TOKEN, _unquote
 from .page_editor import save_bulk_pages, save_page_order
 from .path_policy import PathDenied
+from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input, merge_copy
 from .permissions import RiskTier, confirm
 from .resolver import discover
@@ -18,6 +19,7 @@ _RANGE = rf"{_NUM}(?:\s*(?:[-–]|\bto\b|\bthrough\b)\s*{_NUM})?"
 _PAGES = rf"{_RANGE}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){_RANGE})*"
 _COMMANDS = [
     ("merge", rf"merge (?P<sources>those pdfs|{_TOKEN}(?: and {_TOKEN})+){_DEST}"),
+    ("compress", rf"compress {_SOURCE}{_DEST}"),
     ("rotate", rf"rotate all pages(?: (?:of|in) {_SOURCE})? by (?P<angle>{_NUM}) degrees?{_DEST}"),
     ("extract", rf"extract pages (?P<pages>{_PAGES})(?: from {_SOURCE})?{_DEST}"),
     ("remove", rf"remove pages (?P<pages>{_PAGES})(?: from {_SOURCE})?{_DEST}"),
@@ -83,8 +85,25 @@ def run_advanced_pdf(text, context, policy, workspace, resolve_output, request_u
                     "order": [str(path) for path, _ in inputs], "save_to": str(target),
                 }))
             else:
-                source = _source(fields.get("source"), context, policy, workspace)
+                token = fields.get("source")
+                if operation == "compress" and token.lower() != "it" and not _unquote(token).lower().endswith(".pdf"):
+                    return None
+                source = _source(token, context, policy, workspace)
                 item = inspect_input(source)
+                if operation == "compress":
+                    output = resolve_output(fields.get("destination"), source, "compressed")
+                    compression = compress_pdf(item, output, lambda before, after: approve({
+                        "source": str(source), "original_size": format_size(before),
+                        "compressed_size": format_size(after), "save_to": str(output),
+                    }))
+                    if compression.status == "already optimized":
+                        return "Lossless compression did not make this PDF smaller."
+                    if compression.status == "cancelled":
+                        return "PDF operation cancelled."
+                    if context is not None:
+                        context.remember(compression.path)
+                    return (f"Saved: {compression.path} "
+                            f"({format_size(compression.original_bytes)} → {format_size(compression.candidate_bytes)})")
                 if operation == "split":
                     from .split_window import split_copy
                     boundary = int(fields["boundary"])

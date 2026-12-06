@@ -1,6 +1,7 @@
 """The shared VEYL desktop entry point."""
 import tkinter as tk
-from tkinter import messagebox, simpledialog, ttk
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .executor import execute_tool_call
 from .fast_path import run_fast_command
@@ -9,6 +10,8 @@ from .merge_window import MergeWindow
 from .page_editor_window import PageEditorWindow
 from .path_policy import DEFAULT_WORKSPACE
 from .pdf_commands import run_pdf_command
+from .pdf_compression import compress_pdf, format_size
+from .pdf_merge import inspect_input
 from .permissions import RiskTier
 from .semantic import NEGATION
 from .session import SessionContext
@@ -59,6 +62,37 @@ class VeylWindow:
         image_tools.pack(fill="x", pady=(8, 0))
         ttk.Button(image_tools, text="Photos to PDF", command=lambda: self.open_image_tool(False)).pack(side="left")
         ttk.Button(image_tools, text="Resize Image", command=lambda: self.open_image_tool(True)).pack(side="left", padx=6)
+        ttk.Button(image_tools, text="Compress PDF", command=self.compress).pack(side="left")
+
+    def compress(self):
+        options = {"parent": self.root, "filetypes": [("PDF documents", "*.pdf")]}
+        source = filedialog.askopenfilename(initialdir=DEFAULT_WORKSPACE, **options)
+        if not source:
+            return
+        path = Path(source)
+        try:
+            item = inspect_input(path)
+            target = filedialog.asksaveasfilename(initialdir=path.parent, defaultextension=".pdf",
+                                                 initialfile=f"{path.stem} - compressed.pdf", **options)
+            if not target:
+                return
+
+            def confirm_sizes(before, after):
+                saving = 100 * (before - after) / before
+                return messagebox.askyesno("Save compressed copy?",
+                                           f"Original  {format_size(before)}\n"
+                                           f"Compressed  {format_size(after)} ({saving:.1f}% smaller)\n\n"
+                                           f"Save to {target}?", parent=self.root)
+
+            result = compress_pdf(item, target, confirm_sizes)
+        except Exception as exc:
+            messagebox.showerror("Could not compress PDF", str(exc), parent=self.root)
+            return
+        if result.path:
+            messagebox.showinfo("Compressed copy saved", result.path, parent=self.root)
+        elif result.status == "already optimized":
+            messagebox.showinfo("No smaller copy", "Lossless compression did not make this PDF smaller.",
+                                parent=self.root)
 
     def open_image_tool(self, resize):
         try:
