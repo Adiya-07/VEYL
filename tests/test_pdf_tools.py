@@ -342,3 +342,31 @@ class PdfTests(unittest.TestCase):
             self.assertIn("Date (café)", pages[2].extract_text())
             self.assertNotIn("Date", pages[1].extract_text())
         self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_correct_existing_text_saves_copy_and_rejects_ambiguous_matches(self):
+        from veyl.merge_window import inspect_input
+        from veyl.page_editor import save_added_text
+        from veyl.pdf_correction import save_text_correction
+        text_pdf = self.root / "original text.pdf"
+        save_added_text(inspect_input(self.source), text_pdf, {
+            3: [(0.1, 0.2, "Due 2025. Pay now.")],
+            4: [(0.1, 0.2, "2025 and 2025")],
+        })
+        original_bytes = text_pdf.read_bytes()
+        picked = inspect_input(text_pdf)
+        output = self.root / "corrected.pdf"
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            save_text_correction(picked, output, 4, "2025", "2026")
+        with self.assertRaisesRegex(ValueError, "wider"):
+            save_text_correction(picked, output, 3, "2025", "20267")
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            save_text_correction(picked, output, 1, "2025", "2026")
+        self.assertFalse(output.exists())
+        save_text_correction(picked, output, 3, "2025", "2026")
+        with output.open("rb") as stream:
+            pages = PdfReader(stream).pages
+            self.assertEqual(pages[2].extract_text().strip(), "Due 2026. Pay now.")
+            self.assertEqual(pages[3].extract_text().strip(), "2025 and 2025")
+        self.assertEqual(text_pdf.read_bytes(), original_bytes)
+        with self.assertRaisesRegex(ValueError, "overwriting"):
+            save_text_correction(picked, output, 3, "2025", "2026")

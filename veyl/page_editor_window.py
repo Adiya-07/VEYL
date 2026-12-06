@@ -6,12 +6,14 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .merge_window import confirm_replacement, inspect_input, preview_page
 from .page_editor import save_added_text, save_page_order, text_bytes
+from .pdf_correction import save_text_correction
 from .path_policy import DEFAULT_WORKSPACE, PathDenied
 
 
 class PageEditorWindow:
-    def __init__(self, root, *, add_text=False):
+    def __init__(self, root, *, add_text=False, correct_text=False):
         self.add_text = add_text
+        self.correct_text = correct_text
         self.item = None
         self.image = None
         self.order = []
@@ -20,7 +22,7 @@ class PageEditorWindow:
         self.selected_text = None
         self.moving = False
         self.drawn = {}
-        title = "Add Text" if add_text else "Rearrange Pages"
+        title = "Correct Text" if correct_text else "Add Text" if add_text else "Rearrange Pages"
         root.title(f"VEYL • {title}")
         panel = ttk.Frame(root, padding=16)
         panel.pack(fill="both", expand=True)
@@ -47,15 +49,18 @@ class PageEditorWindow:
         self.status.pack(anchor="w", pady=6)
         controls = ttk.Frame(panel)
         controls.pack(fill="x", pady=6)
-        if add_text:
+        if correct_text:
+            actions = []
+        elif add_text:
             actions = [("Edit text…", self.edit_label), ("Move text", self.start_move), ("Delete text", self.delete_label)]
         else:
             actions = [("Move up", lambda: self.move_page(-1)), ("Move down", lambda: self.move_page(1))]
         for title, command in actions:
             ttk.Button(controls, text=title, command=command).pack(side="left", padx=3)
-        self.save_button = ttk.Button(controls, text="Save a copy…", command=self.save, state="disabled")
+        self.save_button = ttk.Button(controls, text="Correct word and save a copy…" if correct_text else "Save a copy…",
+                                      command=self.correct_word if correct_text else self.save, state="disabled")
         self.save_button.pack(side="right", padx=3)
-        if not add_text:
+        if not (add_text or correct_text):
             self.replace_button = ttk.Button(controls, text="Replace original…",
                                              command=lambda: self.save(replace=True), state="disabled")
             self.replace_button.pack(side="right", padx=3)
@@ -101,6 +106,9 @@ class PageEditorWindow:
         self.update_buttons()
 
     def update_buttons(self):
+        if self.correct_text:
+            self.save_button.configure(state="normal" if self.item else "disabled")
+            return
         changed = bool(self.labels) if self.add_text else self.order != list(range(1, len(self.order) + 1))
         self.save_button.configure(state="normal" if changed else "disabled")
         if not self.add_text:
@@ -203,6 +211,30 @@ class PageEditorWindow:
         self.draw_labels()
         self.update_buttons()
 
+    def correct_word(self):
+        index = self.index()
+        if index is None:
+            return
+        page = self.order[index]
+        original = simpledialog.askstring("Correct PDF text", f"Enter the word or number as it appears on page {page}.")
+        if not original:
+            return
+        replacement = simpledialog.askstring("Correct PDF text", f"Replace {original!r} with:")
+        if not replacement:
+            return
+        source = self.item[0]
+        target = filedialog.asksaveasfilename(initialdir=source.parent, defaultextension=".pdf",
+                                             initialfile=f"{source.stem} - corrected.pdf",
+                                             filetypes=[("PDF documents", "*.pdf")])
+        if not target:
+            return
+        try:
+            result = save_text_correction(self.item, target, page, original, replacement)
+        except Exception as exc:
+            messagebox.showerror("Could not correct PDF text", str(exc))
+            return
+        messagebox.showinfo("PDF saved", f"Saved to {result}")
+
     def save(self, *, replace=False):
         if self.item is None:
             return
@@ -235,8 +267,9 @@ class PageEditorWindow:
 def main():
     root = tk.Tk()
     add_text = "--add-text" in sys.argv[1:]
-    window = PageEditorWindow(root, add_text=add_text)
-    files = [arg for arg in sys.argv[1:] if arg != "--add-text"]
+    correct_text = "--correct-text" in sys.argv[1:]
+    window = PageEditorWindow(root, add_text=add_text, correct_text=correct_text)
+    files = [arg for arg in sys.argv[1:] if arg not in ("--add-text", "--correct-text")]
     if files:
         window.open(files[0])
     root.mainloop()
