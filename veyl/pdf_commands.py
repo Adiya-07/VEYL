@@ -33,7 +33,7 @@ def _path(token, policy, workspace, write=False):
     return policy.check(Path(workspace) / value, write=write)
 
 
-def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None, choose_save=None):
+def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None, choose_save=None, request_user=None):
     text = text.strip()
     workspace = DEFAULT_WORKSPACE if workspace is None else workspace
     policy = AccessPolicy.load() if policy is None else policy
@@ -55,6 +55,15 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
             text = pending
         elif text.lower() == "cancel":
             return "Selection cancelled."
+    from .pdf_advanced import run_advanced_pdf
+
+    def advanced_destination(token, source, suffix):
+        return (_path(token, policy, workspace, write=True) if token else
+                policy.check(source.with_name(f"{source.stem}_{suffix}.pdf"), write=True))
+
+    advanced = run_advanced_pdf(text, context, policy, workspace, advanced_destination, request_user)
+    if advanced is not None:
+        return advanced
     creation = re.fullmatch(r"create (?:a (?:blank )?pdf (?:called|named) )?(?P<target>" + _TOKEN + r")(?: with (?P<pages>" + _NUM + r") blank pages?)?", text, re.I)
     if creation and _unquote(creation["target"]).lower().endswith(".pdf"):
         try:
@@ -154,7 +163,7 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
                 if "{" + key + "}" in template and type(data.get(key)) is not int:
                     raise ValueError()
             data["target"] = "it" if target == "it" else '"' + target + '"'
-            return run_pdf_command(template.format(**data), execute, context, policy, workspace, choose_save=choose_save)
+            return run_pdf_command(template.format(**data), execute, context, policy, workspace, choose_save=choose_save, request_user=request_user)
         except Exception:
             return "Please clarify the PDF operation, target and page numbers."
     # Refuse unsupported page edits instead of letting the filesystem model

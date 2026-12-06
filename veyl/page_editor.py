@@ -7,7 +7,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from .editing import transform_file
 from .path_policy import AccessPolicy, PathDenied
-from .pdf_assembly import _open_snapshot, stage_rearrange
+from .pdf_assembly import _open_snapshot, _write_pages, stage_rearrange
 from .pdf_tools import _check_size, _reader, _signature
 from .session import _selection_identity
 
@@ -34,6 +34,42 @@ def save_page_order(item, destination, order, *, replace=False):
             return len(_reader(stream).pages) == len(order)
 
     return _export(item, destination, transform, validate, replace=replace)
+
+
+def save_bulk_pages(item, destination, operation, *, page_numbers=(), angle=None):
+    """Apply a bounded page operation and publish a verified PDF copy."""
+    page_numbers = tuple(page_numbers)
+    count = item[2]
+    if (operation not in ("rotate", "remove", "extract")
+            or (operation == "rotate" and angle not in (90, 180, 270))
+            or (operation != "rotate" and not page_numbers)
+            or len(set(page_numbers)) != len(page_numbers)
+            or any(type(page) is not int or not 1 <= page <= count for page in page_numbers)):
+        raise PathDenied("Specify valid, unique page numbers or a supported rotation.")
+    if operation == "remove" and len(page_numbers) == count:
+        raise PathDenied("Keep at least one page in the PDF.")
+
+    def transform(snapshot, output):
+        with ExitStack() as stack:
+            pages = _open_snapshot(stack, snapshot).pages
+            if operation == "rotate":
+                for page in pages:
+                    page.rotate(angle)
+                selected = pages
+            elif operation == "extract":
+                selected = (pages[i - 1] for i in page_numbers)
+            else:
+                removed = set(page_numbers)
+                selected = (page for i, page in enumerate(pages, 1) if i not in removed)
+            _write_pages(output, selected)
+
+    expected = {"rotate": count, "remove": count - len(page_numbers), "extract": len(page_numbers)}[operation]
+
+    def validate(output):
+        with output.open("rb") as stream:
+            return len(_reader(stream).pages) == expected
+
+    return _export(item, destination, transform, validate)
 
 
 def text_bytes(text):

@@ -370,3 +370,38 @@ class PdfTests(unittest.TestCase):
         self.assertEqual(text_pdf.read_bytes(), original_bytes)
         with self.assertRaisesRegex(ValueError, "overwriting"):
             save_text_correction(picked, output, 3, "2025", "2026")
+
+    def advanced(self, text, request_user=lambda _: "y"):
+        return run_pdf_command(text, self.context.execute, self.context, self.policy, self.root,
+                               request_user=request_user)
+
+    def test_batch_page_commands_validate_and_preserve_requested_order(self):
+        self.context.remember(self.source)
+        self.assertIn("Saved:", self.advanced("extract pages 4, 1 and 2-3"))
+        self.assertEqual(self.pages("report_extracted.pdf"), [(n, 0) for n in (400, 100, 200, 300)])
+        self.assertIn("Saved:", self.advanced("remove pages 1 and 3 from report.pdf"))
+        self.assertEqual(self.pages("report_removed.pdf"), [(200, 0), (400, 0)])
+        self.assertIn("Saved:", self.advanced("rotate all pages of report.pdf by 90 degrees"))
+        self.assertEqual(self.pages("report_rotated.pdf"), [(n, 90) for n in (100, 200, 300, 400)])
+        self.assertIn("exactly once", self.advanced("rearrange pages of report.pdf in order 1, 2"))
+        self.assertIn("only once", self.advanced("extract pages 1, 1 from report.pdf"))
+        self.assertIn("cancelled", self.advanced("rearrange pages of report.pdf in order 4, 3, 2, 1", lambda _: None))
+        self.assertTrue((self.root / "report.pdf").read_bytes() == self.original)
+
+    def test_merge_those_pdfs_confirms_order_and_rechecks_inputs(self):
+        cover = self.root / "cover.pdf"
+        cover.write_bytes(self.original)
+        self.make_pdf(widths=(500,))
+        self.context._remember_search([str(self.source), str(cover)])
+        def stale(request):
+            self.assertLess(request.plan.index("cover.pdf"), request.plan.index("report.pdf"))
+            self.source.write_bytes(b"changed")
+            return "y"
+        self.assertIn("changed", self.advanced("merge those PDFs", stale))
+        self.assertFalse((self.root / "cover_merged.pdf").exists())
+        self.make_pdf(widths=(500,))
+        self.context._remember_search([str(self.source), str(cover)])
+        self.assertIn("Saved:", self.advanced("merge those PDFs"))
+        self.assertEqual(self.pages("cover_merged.pdf"), [(n, 0) for n in (100, 200, 300, 400, 500)])
+        self.assertIn("Saved:", self.advanced("merge report.pdf and cover.pdf save as reversed.pdf"))
+        self.assertEqual(self.pages("reversed.pdf"), [(n, 0) for n in (500, 100, 200, 300, 400)])
