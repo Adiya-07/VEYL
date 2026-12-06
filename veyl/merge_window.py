@@ -57,6 +57,16 @@ def merge_copy(items, output, confirm):
     return target
 
 
+def preview_page(path, identity, page):
+    if _selection_identity(AccessPolicy.load().check(path)) != identity:
+        raise PathDenied("File changed. Add it again.")
+    command = ["pdftoppm", "-f", str(page), "-l", str(page), "-scale-to", "320",
+               "-singlefile", str(path)]
+    data = subprocess.run(command, capture_output=True, check=True, timeout=12,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    return tk.PhotoImage(data=data, format="PPM")
+
+
 class MergeWindow:
     def __init__(self, root):
         self.root = root
@@ -138,13 +148,7 @@ class MergeWindow:
         self.page = min(count, max(1, page))
         label = f"{path.name} • Page {self.page} of {count}"
         try:
-            if _selection_identity(AccessPolicy.load().check(path)) != identity:
-                raise PathDenied("File changed. Add it again.")
-            cmd = ["pdftoppm", "-f", str(self.page), "-l", str(self.page), "-scale-to", "320",
-                   "-singlefile", str(path)]
-            data = subprocess.run(cmd, capture_output=True, check=True, timeout=12,
-                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-            self.image = tk.PhotoImage(data=data, format="PPM")
+            self.image = preview_page(path, identity, self.page)
             self.picture.configure(image=self.image)
         except FileNotFoundError:
             label += " • Install Poppler for page previews."

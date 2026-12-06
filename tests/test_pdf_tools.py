@@ -1,4 +1,5 @@
 """PDF integration tests with generated, distinct-size blank pages."""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -230,3 +231,37 @@ class PdfTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             merge_copy(items, dest, change)
         self.assertFalse(dest.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory publication")
+    def test_split_window_publishes_both_parts_or_neither(self):
+        from veyl.split_window import inspect_input, split_copy
+        item = inspect_input(self.source)
+        dest = self.root / "Report - Split"
+        self.assertIsNone(split_copy(item, 2, dest, lambda _: False))
+        self.assertFalse(dest.exists())
+
+        def fail_second(snapshot, first, second, after):
+            first.write_bytes(b"first part staged")
+            raise OSError("second part failed")
+
+        with patch("veyl.split_window.stage_split", side_effect=fail_second):
+            with self.assertRaisesRegex(OSError, "second part"):
+                split_copy(item, 2, dest, lambda _: True)
+        self.assertFalse(dest.exists())
+        self.assertEqual(list(self.root.glob(".veyl-split-*")), [])
+
+        self.assertEqual(split_copy(item, 2, dest, lambda _: True), dest)
+        self.assertEqual(self.pages("Report - Split/Part 1.pdf"), [(100, 0), (200, 0)])
+        self.assertEqual(self.pages("Report - Split/Part 2.pdf"), [(300, 0), (400, 0)])
+        with self.assertRaises(ValueError):
+            split_copy(item, 1, dest, lambda _: True)
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+        def change_input(_):
+            self.source.write_bytes(b"changed")
+            return True
+
+        other = self.root / "Another split"
+        with self.assertRaisesRegex(ValueError, "changed"):
+            split_copy(item, 2, other, change_input)
+        self.assertFalse(other.exists())
