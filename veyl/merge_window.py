@@ -60,11 +60,13 @@ def merge_copy(items, output, confirm, *, replace=False):
     return target
 
 
-def preview_page(path, identity, page):
+def preview_page(path, identity, page, *, crop=False):
     if _selection_identity(AccessPolicy.load().check(path)) != identity:
         raise PathDenied("File changed. Add it again.")
     command = ["pdftoppm", "-f", str(page), "-l", str(page), "-scale-to", "320",
                "-singlefile", str(path)]
+    if crop:
+        command.insert(1, "-cropbox")
     data = subprocess.run(command, capture_output=True, check=True, timeout=12,
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     return tk.PhotoImage(data=data, format="PPM")

@@ -31,7 +31,7 @@ def _check_paths(source, destination, *, replace=False):
     return source, destination
 
 
-def transform_file(source, destination, transform, validate, *, replace_identity=None):
+def transform_file(source, destination, transform, validate, *, replace_identity=None, source_identity=None):
     """Transform a staged snapshot; validate and publish the result.
 
     transform(snapshot, output) must create and close a new output file.
@@ -45,7 +45,8 @@ def transform_file(source, destination, transform, validate, *, replace_identity
 
     replace = replace_identity is not None
     source, destination = _check_paths(source, destination, replace=replace)
-    if replace and _selection_identity(source) != replace_identity:
+    expected_identity = replace_identity if replace else source_identity
+    if expected_identity is not None and _selection_identity(source) != expected_identity:
         raise PathDenied("The selected original changed.")
     before = _fingerprint(source)
 
@@ -81,9 +82,9 @@ def transform_file(source, destination, transform, validate, *, replace_identity
             raise PathDenied("Original changed during editing. Output not saved.")
         if _fingerprint(output) != fingerprint:
             raise PathDenied("Staged output changed before saving.")
+        if expected_identity is not None and _selection_identity(source) != expected_identity:
+            raise PathDenied("The selected original changed.")
         if replace:
-            if _selection_identity(source) != replace_identity:
-                raise PathDenied("The selected original changed.")
             os.replace(output, destination)
         else:
             _publish_new(output, destination)

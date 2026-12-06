@@ -309,3 +309,36 @@ class PdfTests(unittest.TestCase):
             self.assertIn("Replaced:", edit())
         self.assertEqual(self.pages("report.pdf"), [(100, 0), (300, 0), (400, 0)])
         self.assertFalse((self.root / "report_removed.pdf").exists())
+
+    def test_rearrange_copy_and_replace_require_the_selected_pdf(self):
+        from veyl.merge_window import inspect_input
+        from veyl.page_editor import save_page_order
+        selected = inspect_input(self.source)
+        dest = self.root / "reordered.pdf"
+        with self.assertRaisesRegex(ValueError, "exactly once"):
+            save_page_order(selected, dest, [1, 1, 3, 4])
+        self.assertFalse(dest.exists())
+        order = [3, 1, 4, 2]
+        save_page_order(selected, dest, order)
+        self.assertEqual(self.pages(dest.name), [(300, 0), (100, 0), (400, 0), (200, 0)])
+        self.assertEqual(self.source.read_bytes(), self.original)
+        save_page_order(selected, self.source, order, replace=True)
+        self.assertEqual(self.pages(self.source.name), self.pages(dest.name))
+        with self.assertRaisesRegex(ValueError, "changed"):
+            save_page_order(selected, self.root / "another.pdf", order)
+
+    def test_added_text_is_written_to_the_chosen_page(self):
+        from veyl.merge_window import inspect_input
+        from veyl.page_editor import save_added_text
+        selected = inspect_input(self.source)
+        dest = self.root / "text.pdf"
+        with self.assertRaisesRegex(ValueError, "fits"):
+            save_added_text(selected, dest, {2: [(0.99, 0.2, "Clipped")]})
+        self.assertFalse(dest.exists())
+        save_added_text(selected, dest, {3: [(0.15, 0.2, "Date (café)")]})
+        with dest.open("rb") as stream:
+            pages = PdfReader(stream).pages
+            self.assertEqual(len(pages), 4)
+            self.assertIn("Date (café)", pages[2].extract_text())
+            self.assertNotIn("Date", pages[1].extract_text())
+        self.assertEqual(self.source.read_bytes(), self.original)
