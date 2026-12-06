@@ -205,3 +205,28 @@ class PdfTests(unittest.TestCase):
         self.source.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed"):
             recheck_selection(state)
+
+    def test_window_merge_saves_confirmed_order_and_rechecks(self):
+        from veyl.merge_window import inspect_input, merge_copy
+        first = self.root / "cover.pdf"
+        first.write_bytes(self.original)
+        self.make_pdf(widths=(800,))
+        items = [inspect_input(p) for p in (first, self.source)]
+        dest = self.root / "merged.pdf"
+        self.assertIsNone(merge_copy(items, dest, lambda *_: False))
+        self.assertFalse(dest.exists())
+        def approve(inputs, target):
+            self.assertEqual([p for p, _ in inputs], [first, self.source])
+            self.assertEqual(target, dest)
+            return True
+        self.assertEqual(merge_copy(items, dest, approve), dest)
+        self.assertEqual(self.pages(dest.name), [(n, 0) for n in (100, 200, 300, 400, 800)])
+        with self.assertRaises(ValueError):
+            merge_copy(items, dest, approve)
+        dest.unlink()
+        def change(*_):
+            first.write_bytes(b"changed")
+            return True
+        with self.assertRaises(ValueError):
+            merge_copy(items, dest, change)
+        self.assertFalse(dest.exists())

@@ -188,3 +188,9 @@ The Windows release-candidate run completed 82 tests in 5.581 seconds: 81 passed
 - Long-term goal: a local AI-native desktop interaction layer.
 
 Never extend the tool registry with unrestricted shell commands or bypass the shared authorization layer.
+
+## Merge PDFs on Windows
+
+Double-click **Merge PDFs.cmd** or drop PDF files onto the launcher. Choose files from a folder VEYL has permission to read (the default is the veyl_test folder in your user folder). Select a document to preview its pages, use Move up or Move down, then choose **Save merged copy**. Confirm the displayed order and a new filename in a writable folder. The window can open the finished PDF.
+
+The window uses Python with Tk and the project dependencies. Page previews use Poppler's pdftoppm on PATH. Launch directly with `python -m veyl.merge_window`. This workflow runs locally without Ollama.
