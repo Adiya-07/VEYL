@@ -9,6 +9,8 @@ from .conversion_commands import run_conversion_command
 from .image_commands import run_image_command
 from .media_commands import run_media_command
 from .archive_commands import run_archive_command
+from .apps import AppController
+from .app_commands import run_app_command
 from .language import normalize_read_command, run_file_intent
 from .merge_window import MergeWindow
 from .page_editor_window import PageEditorWindow
@@ -25,6 +27,7 @@ from .split_window import SplitWindow
 class VeylWindow:
     def __init__(self, root):
         self.root = root
+        self.apps = AppController()
         self.context = SessionContext(
             executor=lambda name, args: execute_tool_call(name, args, request_user=self.confirm)
         )
@@ -149,6 +152,7 @@ class VeylWindow:
             return "No action taken. Please clarify your request."
         for action in (
             lambda: self.context.handle(text),
+            lambda: run_app_command(text, self.apps, request_user=self.confirm),
             lambda: run_archive_command(text, context=self.context, request_user=self.confirm),
             lambda: run_image_command(text, context=self.context, request_user=self.confirm),
             lambda: run_media_command(text, context=self.context, request_user=self.confirm),

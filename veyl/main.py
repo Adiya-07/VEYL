@@ -17,6 +17,8 @@ from .conversion_commands import run_conversion_command
 from .image_commands import run_image_command
 from .media_commands import run_media_command
 from .archive_commands import run_archive_command
+from .apps import AppController
+from .app_commands import run_app_command
 from .pdf_commands import run_pdf_command
 from .ollama_planner import OllamaPlanner
 from .executor import execute_tool_call, print_history
@@ -69,6 +71,7 @@ def main():
     print("Type recycle bin to list deleted files; restore <ID> to recover one.")
     print("Type undo list to see reversible file operations; undo <ID> to reverse one.")
     context = SessionContext()
+    apps = AppController()
     def read_command(command):
         if command == 'history':
             print_history()
@@ -122,7 +125,9 @@ def main():
             print('No action taken. Please clarify your request.')
             continue
         try:
-            fast_result = run_archive_command(user_input, context=context)
+            fast_result = run_app_command(user_input, apps)
+            if fast_result is None:
+                fast_result = run_archive_command(user_input, context=context)
             if fast_result is None:
                 fast_result = run_image_command(user_input, context=context)
             if fast_result is None:
