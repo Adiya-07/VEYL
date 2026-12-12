@@ -10,14 +10,14 @@ from .resolver import discover
 from .semantic import NEGATION
 
 PREFIX = r"(?:(?:yo|hey|bro|bruh|please)[, ]+)*(?:(?:can|could|would) you |lemme )?"
-REF = r"(?:it|that (?:file|image|photo)|this (?:file|image|photo))"
+REF = r"(?:it|that (?:file|image|photo|document|spreadsheet)|this (?:file|image|photo|document|spreadsheet))"
 SRC = rf"(?:{REF}|{_TOKEN})"
 TAIL = r"(?: please| real quick| right now)?[.!?]?"
 PATTERN = re.compile(
-    rf"{PREFIX}(?:convert|change|turn|make) (?P<source>{SRC}) (?:to|into|as) (?:an? )?\.?(?P<format>[a-zA-Z0-9]+)(?: file| image)?(?: save as (?P<output>{_TOKEN}))?{TAIL}",
+    rf"{PREFIX}(?:convert|change|turn|make) (?P<source>{SRC}) (?:to|into|as) (?:an? )?\.?(?P<format>[a-zA-Z0-9]+)(?: file| image| document| spreadsheet)?(?: save as (?P<output>{_TOKEN}))?{TAIL}",
     re.I,
 )
-_FORMAT = re.compile(r"(?<![\w./\\-])(?:png|jpe?g|webp|bmp|tiff?|pdf)(?![\w./\\-])", re.I)
+_FORMAT = re.compile(r"(?<![\w./\\-])(?:png|jpe?g|webp|bmp|tiff?|pdf|docx|xlsx|csv|txt)(?![\w./\\-])", re.I)
 _CUE = re.compile(r"\b(?:convert|change|turn|make|need|want|as|format)\b", re.I)
 _UNSAFE = re.compile(r"\b(?:how|why|what|and|then|or|also|after|before|delete|remove|overwrite|replace|all|every|both|save|rename|move|crop|rotate|compress|resize|flip)\b", re.I)
 
@@ -36,7 +36,7 @@ def _model_fields(text, classify):
         raise PathDenied("Specify the requested format explicitly.")
     tokens = [_unquote(m.group()) for m in re.finditer(_TOKEN, text.rstrip(".!?"))]
     filenames = [t for t in tokens if Path(t).suffix.lower() in
-                 {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".pdf"}]
+                 {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".pdf", ".docx", ".xlsx", ".csv", ".txt"}]
     if re.fullmatch(REF, source, re.I):
         if filenames or not re.search(r"\b" + re.escape(source) + r"\b", text, re.I):
             raise PathDenied("Specify the actual file.")
