@@ -1,4 +1,4 @@
-"""Local PNG and JPEG transformations with verified copy export."""
+"""Local single-frame image transformations with verified copy export."""
 import tempfile
 from pathlib import Path
 
@@ -11,7 +11,8 @@ from .pdf_tools import _check_size, _reader
 from .publication import _publish_new
 from .session import _selection_identity
 
-_FORMATS = {".png": "PNG", ".jpeg": "JPEG", ".jpg": "JPEG"}
+_FORMATS = {".png": "PNG", ".jpeg": "JPEG", ".jpg": "JPEG", ".webp": "WEBP",
+            ".bmp": "BMP", ".tiff": "TIFF", ".tif": "TIFF"}
 _MAX_PIXELS = 24_000_000
 
 
@@ -30,7 +31,7 @@ def inspect_image(value):
 def _read_image(path):
     with Image.open(path) as image:
         if image.format not in _FORMATS.values() or getattr(image, "n_frames", 1) != 1:
-            raise PathDenied("Choose a single-frame PNG or JPEG.")
+            raise PathDenied("Choose a supported single-frame image (PNG, JPEG, WebP, BMP or TIFF).")
         if image.width * image.height > _MAX_PIXELS:
             raise PathDenied("The image exceeds the 24-megapixel limit.")
         return ImageOps.exif_transpose(image)
@@ -47,7 +48,7 @@ def resize_image(item, destination, width):
     source, identity, (old_width, old_height) = item
     file_format = _FORMATS.get(Path(destination).suffix.lower())
     if not file_format or type(width) is not int or not 1 <= width <= 10000:
-        raise PathDenied("Choose a PNG or JPEG and a width from 1 to 10000 pixels.")
+        raise PathDenied("Choose a supported image format and a width from 1 to 10000 pixels.")
     height = max(1, round(old_height * width / old_width))
     if width * height > _MAX_PIXELS:
         raise PathDenied("The resized image would exceed the 24-megapixel limit.")
@@ -55,7 +56,7 @@ def resize_image(item, destination, width):
     def transform(snapshot, output):
         with _read_image(snapshot) as image:
             with image.resize((width, height), Image.Resampling.LANCZOS) as resized:
-                if file_format == "JPEG":
+                if file_format in {"JPEG", "BMP"}:
                     with _rgb(resized) as rgb:
                         rgb.save(output, format=file_format)
                 else:
@@ -110,3 +111,75 @@ def preview_image(item):
     picture = _read_image(path)
     picture.thumbnail((320, 220))
     return picture
+
+def convert_image(item, destination):
+    """Change encoding without resizing; JPEG/BMP flatten transparency to white."""
+    source, identity, size = item
+    file_format = _FORMATS.get(Path(destination).suffix.lower())
+    if not file_format:
+        raise PathDenied("Unsupported image output format.")
+
+    def transform(snapshot, output):
+        with _read_image(snapshot) as image:
+            # Detect mismatched extensions instead of trusting a renamed file.
+            with Image.open(snapshot) as original:
+                if original.format != _FORMATS.get(source.suffix.lower()):
+                    raise PathDenied("Input extension does not match its image format.")
+            if file_format in {"JPEG", "BMP"}:
+                with _rgb(image) as rgb:
+                    rgb.save(output, format=file_format)
+            else:
+                with image.convert("RGBA") as rgba:
+                    options = {"lossless": True} if file_format == "WEBP" else {}
+                    rgba.save(output, format=file_format, **options)
+
+    def validate(output):
+        with Image.open(output) as image:
+            if image.size != size or image.format != file_format:
+                return False
+            image.load()
+            return True
+
+    return transform_file(source, destination, transform, validate, source_identity=identity)
+
+
+def edit_image(item, destination, operation, *, box=None):
+    """Explicit crop, clockwise rotation or flip, always exporting a new file."""
+    source, identity, (width, height) = item
+    file_format = _FORMATS.get(Path(destination).suffix.lower())
+    methods = {"rotate90": Image.Transpose.ROTATE_270,
+               "rotate180": Image.Transpose.ROTATE_180,
+               "rotate270": Image.Transpose.ROTATE_90,
+               "flip_horizontal": Image.Transpose.FLIP_LEFT_RIGHT,
+               "flip_vertical": Image.Transpose.FLIP_TOP_BOTTOM}
+    if not file_format or operation not in {*methods, "crop"}:
+        raise PathDenied("Unsupported image edit or output format.")
+    if operation == "crop":
+        if (not isinstance(box, (list, tuple)) or len(box) != 4
+                or any(type(n) is not int for n in box)):
+            raise PathDenied("Specify four integer crop coordinates.")
+        left, top, right, bottom = box
+        if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+            raise PathDenied("Crop must be inside the image.")
+        size = (right - left, bottom - top)
+    else:
+        size = (height, width) if operation in {"rotate90", "rotate270"} else (width, height)
+
+    def transform(snapshot, output):
+        with _read_image(snapshot) as image:
+            with (image.crop(box) if operation == "crop" else image.transpose(methods[operation])) as edited:
+                if file_format in {"JPEG", "BMP"}:
+                    with _rgb(edited) as rgb:
+                        rgb.save(output, format=file_format)
+                else:
+                    with edited.convert("RGBA") as rgba:
+                        rgba.save(output, format=file_format)
+
+    def validate(output):
+        with Image.open(output) as image:
+            if image.size != size or image.format != file_format:
+                return False
+            image.load()
+            return True
+
+    return transform_file(source, destination, transform, validate, source_identity=identity)

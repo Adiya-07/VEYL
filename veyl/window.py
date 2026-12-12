@@ -5,6 +5,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .executor import execute_tool_call
 from .fast_path import run_fast_command
+from .conversion_commands import run_conversion_command
 from .language import normalize_read_command, run_file_intent
 from .merge_window import MergeWindow
 from .page_editor_window import PageEditorWindow
@@ -63,6 +64,30 @@ class VeylWindow:
         ttk.Button(image_tools, text="Photos to PDF", command=lambda: self.open_image_tool(False)).pack(side="left")
         ttk.Button(image_tools, text="Resize Image", command=lambda: self.open_image_tool(True)).pack(side="left", padx=6)
         ttk.Button(image_tools, text="Compress PDF", command=self.compress).pack(side="left")
+        ttk.Button(image_tools, text="Convert File", command=self.convert).pack(side="left", padx=6)
+
+    def convert(self):
+        from .conversion import convert_file, supported_targets
+        options = {"parent": self.root}
+        source = filedialog.askopenfilename(initialdir=DEFAULT_WORKSPACE, **options)
+        if not source:
+            return
+        targets = supported_targets(source)
+        if not targets:
+            messagebox.showerror("Unsupported format", "No conversion adapter for this file.", **options)
+            return
+        target = filedialog.asksaveasfilename(initialdir=Path(source).parent,
+                    initialfile=Path(source).stem + "." + targets[0],
+                    filetypes=[(fmt.upper(), "*." + fmt) for fmt in targets], **options)
+        if not target:
+            return
+        try:
+            result = convert_file(source, target, request_user=self.confirm)
+            if result:
+                self.context.remember(result)
+                messagebox.showinfo("Converted copy saved", str(result), **options)
+        except Exception as exc:
+            messagebox.showerror("Conversion refused", str(exc), **options)
 
     def compress(self):
         options = {"parent": self.root, "filetypes": [("PDF documents", "*.pdf")]}
@@ -117,6 +142,7 @@ class VeylWindow:
             return "No action taken. Please clarify your request."
         for action in (
             lambda: self.context.handle(text),
+            lambda: run_conversion_command(text, context=self.context, request_user=self.confirm),
             lambda: run_pdf_command(text, self.context.execute, context=self.context, request_user=self.confirm),
             lambda: run_file_intent(text, execute=self.context.execute),
             lambda: run_fast_command(text, execute=self.context.execute),

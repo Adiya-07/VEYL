@@ -13,6 +13,7 @@ yet — see README.md for the roadmap.
 import sys
 from time import perf_counter, monotonic
 from .fast_path import run_fast_command
+from .conversion_commands import run_conversion_command
 from .pdf_commands import run_pdf_command
 from .ollama_planner import OllamaPlanner
 from .executor import execute_tool_call, print_history
@@ -118,7 +119,9 @@ def main():
             print('No action taken. Please clarify your request.')
             continue
         try:
-            fast_result = run_pdf_command(user_input, context.execute, context=context, classify=planner.classify_pdf, choose_save=choose_pdf_save)
+            fast_result = run_conversion_command(user_input, context=context)
+            if fast_result is None:
+                fast_result = run_pdf_command(user_input, context.execute, context=context, classify=planner.classify_pdf, choose_save=choose_pdf_save)
             if fast_result is None:
                 fast_result = run_file_intent(user_input, execute=context.execute)
             if fast_result is None:
