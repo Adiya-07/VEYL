@@ -15,6 +15,7 @@ from time import perf_counter, monotonic
 from .fast_path import run_fast_command
 from .conversion_commands import run_conversion_command
 from .image_commands import run_image_command
+from .media_commands import run_media_command
 from .pdf_commands import run_pdf_command
 from .ollama_planner import OllamaPlanner
 from .executor import execute_tool_call, print_history
@@ -121,6 +122,8 @@ def main():
             continue
         try:
             fast_result = run_image_command(user_input, context=context)
+            if fast_result is None:
+                fast_result = run_media_command(user_input, context=context)
             if fast_result is None:
                 fast_result = run_conversion_command(user_input, context=context, classify=planner.classify_conversion)
             if fast_result is None:

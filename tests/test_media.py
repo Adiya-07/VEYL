@@ -44,3 +44,32 @@ class MediaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             transform_media(self.source, self.source, ("mp4", "mp4"), self.identity)
         self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_contextual_commands_and_registry(self):
+        from veyl.conversion import convert_file
+        from veyl.conversion_commands import run_conversion_command
+        from veyl.media_commands import run_media_command
+        from veyl.session import SessionContext
+        context = SessionContext()
+        context.remember(self.source)
+        kw = dict(context=context, workspace=self.root, request_user=lambda _: "y")
+        self.assertIn("Saved:", run_conversion_command("yo turn that video into mkv real quick", **kw))
+        self.assertTrue(_probe(context.path, "mkv")[1])
+        self.assertIn("Saved:", run_media_command("trim it from 00:00 to 00:01", **kw))
+        self.assertAlmostEqual(_probe(context.path, "mkv")[0], 1, delta=.35)
+        self.assertIn("Saved:", run_media_command("extract the audio from that clip as mp3", **kw))
+        self.assertTrue(_probe(context.path, "mp3")[2])
+        self.assertIn("cancelled", run_media_command("trim clip.mp4 from 0 to 1",
+                                                     **dict(kw, request_user=lambda _: None)))
+        self.assertFalse((self.root / "clip_trim.mp4").exists())
+        self.assertEqual(self.source.read_bytes(), self.original)
+
+    def test_model_media_conversion(self):
+        from veyl.conversion_commands import run_conversion_command
+        from unittest.mock import Mock
+        classify = Mock(return_value='{"intent":"convert","source":"clip.mp4","format":"wav"}')
+        result = run_conversion_command("i need clip.mp4 as wav right now",
+                                        workspace=self.root, request_user=lambda _: "y", classify=classify)
+        self.assertIn("Saved:", result)
+        classify.assert_called_once()
+        self.assertTrue(_probe(self.root / "clip.wav", "wav")[2])
