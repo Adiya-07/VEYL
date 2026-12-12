@@ -8,6 +8,7 @@ from .fast_path import run_fast_command
 from .conversion_commands import run_conversion_command
 from .image_commands import run_image_command
 from .media_commands import run_media_command
+from .archive_commands import run_archive_command
 from .language import normalize_read_command, run_file_intent
 from .merge_window import MergeWindow
 from .page_editor_window import PageEditorWindow
@@ -148,6 +149,7 @@ class VeylWindow:
             return "No action taken. Please clarify your request."
         for action in (
             lambda: self.context.handle(text),
+            lambda: run_archive_command(text, context=self.context, request_user=self.confirm),
             lambda: run_image_command(text, context=self.context, request_user=self.confirm),
             lambda: run_media_command(text, context=self.context, request_user=self.confirm),
             lambda: run_conversion_command(text, context=self.context, request_user=self.confirm,
