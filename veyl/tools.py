@@ -16,6 +16,7 @@ from datetime import datetime
 
 from .permissions import RiskTier
 from .registry import build_registry
+from .pdf_tools import PDF_TOOLS
 from .publication import _publish_new
 from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path
 from .recovery import recoverable_delete
@@ -64,6 +65,8 @@ def create_folder(path: str) -> str:
 def create_file(path: str) -> str:
     """Create a new empty regular file; never overwrite or create parents."""
     p = AccessPolicy.load().check(path, write=True)
+    if p.suffix.lower() == ".pdf":
+        return PDF_TOOLS["pdf_create"]["fn"](str(p))
     with p.open("xb"):
         pass
     return str(p)
@@ -229,7 +232,7 @@ FILESYSTEM_TOOLS = {
 }
 
 
-TOOL_REGISTRY = build_registry(("filesystem", FILESYSTEM_TOOLS))
+TOOL_REGISTRY = build_registry(("filesystem", FILESYSTEM_TOOLS), ("pdf", PDF_TOOLS))
 
 
 def claude_tool_schemas() -> list[dict]:

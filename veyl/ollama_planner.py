@@ -52,9 +52,34 @@ class OllamaPlanner:
         self.model = model or MODEL
         self.tools = ollama_tool_schemas()
 
+    def classify_pdf(self, text):
+        prompt = ("Return JSON for one explicit PDF operation: pdf_rotate(page,angle clockwise), "
+                  "pdf_remove(page), pdf_extract(start,end), pdf_page_count. Use intent and target "
+                  "plus integer parameters. Copy the target filename verbatim or use it for context. "
+                  "When the user gives no filename always set target to it. Example: "
+                  "'Turn the second page sideways clockwise' => "
+                  '{"intent":"pdf_rotate","target":"it","page":2,"angle":90}. '
+                  "Use clarify for ambiguous, unsupported, compound or negated requests.")
+        return self._classify(text, prompt)
+
+    def classify_conversion(self, text):
+        prompt = ('Return JSON with exactly intent, source, format, all strings. '
+                  'For one requested file conversion use intent convert, copy the literal filename '
+                  'or pronoun and target format from the user. Do not invent names. '
+                  'For anything ambiguous, compound, negated, or informational use intent clarify '
+                  'and empty source and format. Example: "I need photo.png as a jpg" -> '
+                  '{"intent":"convert","source":"photo.png","format":"jpg"}.')
+        try:
+            return self._classify(text, prompt)
+        except Exception as exc:
+            raise ValueError("Local AI unavailable; try an explicit conversion command.") from exc
+
     def classify(self, text):
+        return self._classify(text, PROMPT)
+
+    def _classify(self, text, prompt):
         response = ollama.chat(model=self.model,
-                               messages=[{"role": "system", "content": PROMPT},
+                               messages=[{"role": "system", "content": prompt},
                                          {"role": "user", "content": text}],
                                format="json", options={"temperature": 0, "num_ctx": 2048, "num_predict": 200},
                                keep_alive="5m")

@@ -22,6 +22,12 @@ class ValidationTests(unittest.TestCase):
             "move_file": {"source": "a.txt", "destination_folder": "College"},
             "rename_file": {"source": "a.txt", "new_name": "b.txt"},
             "delete_file": {"path": "a.txt"},
+            "pdf_page_count": {"source": "a.pdf"},
+            "pdf_create": {"path": "a.pdf", "pages": 2},
+            "pdf_insert": {"source": "a.pdf", "destination": "b.pdf", "position": 0, "pages": 1},
+            "pdf_rotate": {"source": "a.pdf", "destination": "b.pdf", "page": 1, "angle": 90},
+            "pdf_remove": {"source": "a.pdf", "destination": "b.pdf", "page": 1},
+            "pdf_extract": {"source": "a.pdf", "destination": "b.pdf", "start": 1, "end": 2},
         }
         self.assertEqual(set(examples), set(TOOL_REGISTRY))
         for name, args in examples.items():

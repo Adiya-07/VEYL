@@ -1,6 +1,6 @@
 # VEYL — Local AI File Assistant
 
-Phase 2.0 | Foundation expansion (development)
+Phase 2.1 | Basic PDF engine (development)
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
 
@@ -90,6 +90,19 @@ Selections are in-memory and all-or-nothing (maximum 100 files), with fresh perm
 
 The terminal and future graphical workspaces use `executor.execute_tool_call`. Trusted UI code may provide a `request_user` callback receiving an immutable `ConfirmationRequest` (action, risk tier, canonical plan, warning and prompt). It must return actual user-entered approval text or None when cancelled. The backend still enforces approval tokens, rejects blocked tools, validates arguments, rechecks permissions after approval, and records outcomes. No UI-specific code or new tool is installed. Registered tool calls are serialized per process using a non-blocking lock; overlapping calls are refused. This does not serialize direct recovery/permission/undo commands, other processes or session state, and does not replace the future shared editor controller.
 
+## Basic PDF commands
+
+Use a disposable, unencrypted PDF in the approved workspace:
+
+- `yo how many pages are in report.pdf`
+- `rotate page 2 of report.pdf by 90 degrees`
+- `remove page 3 from report.pdf`
+- `extract pages 1 to 4 from report.pdf save as extract.pdf`
+
+Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits require approval and never overwrite. Successful exports become the active file reference (`it`).
+
+The first pypdf engine limits files to 100 MiB and 10000 pages, not resource isolation. Encrypted PDFs and PDFs with AcroForm or Perms entries are refused for editing. Page-level exports may lose document-level metadata, bookmarks, attachments and signatures. Validation checks page count, dimensions and rotation, not rendering fidelity. No editing undo journal, GUI, batch editing or arbitrary PDF-language inference yet. Use trusted disposable PDFs.
+
 ## Access control
 
 The default workspace is ~/veyl_test for fresh installations; upgraded installations may retain ~/nexus_test. The CLI displays the active workspace. All other paths are denied unless explicitly approved.
@@ -175,3 +188,23 @@ The Windows release-candidate run completed 82 tests in 5.581 seconds: 81 passed
 - Long-term goal: a local AI-native desktop interaction layer.
 
 Never extend the tool registry with unrestricted shell commands or bypass the shared authorization layer.
+
+## Merge PDFs on Windows
+
+Double-click **Merge PDFs.cmd** or drop PDF files onto the launcher. Choose files from a folder VEYL has permission to read (the default is the veyl_test folder in your user folder). Select a document to preview its pages, use Move up or Move down, then choose **Save merged copy**. Confirm the displayed order and a new filename in a writable folder. The window can open the finished PDF.
+
+The window uses Python with Tk and the project dependencies. Page previews use Poppler's pdftoppm on PATH. Launch directly with `python -m veyl.merge_window`. This workflow runs locally without Ollama.
+
+## VEYL on Windows
+
+Open **VEYL.cmd** for one window with file commands, PDF tools, Photos to PDF, and Resize Image. The command box supports the direct command parser. Try:
+
+- `find all .pdf files` then `merge those PDFs`.
+- `rotate all pages of report.pdf by 90 degrees`.
+- `remove pages 2 and 4 from report.pdf`.
+- `extract pages 1, 3 and 7-10 from report.pdf`.
+- `rearrange pages of report.pdf in order 3, 1, 2`.
+- `split report.pdf after page 2`.
+- `compress report.pdf` to compare sizes and save a smaller lossless copy when possible.
+
+The PDF commands confirm changes and export copies. Images use PNG or JPEG. Photos to PDF keeps the displayed order, with one photo per page. Resize Image keeps the aspect ratio. The window runs locally with Python and the project dependencies. PDF previews use Poppler's pdftoppm.

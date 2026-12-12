@@ -98,8 +98,9 @@ class CreationTests(unittest.TestCase):
 
 class RegistryTests(unittest.TestCase):
     def test_existing_tools_and_categories(self):
-        self.assertEqual(set(FILESYSTEM_TOOLS), set(TOOL_REGISTRY))
-        for name, entry in TOOL_REGISTRY.items():
+        self.assertEqual(set(FILESYSTEM_TOOLS), {name for name, entry in TOOL_REGISTRY.items() if entry["category"] == "filesystem"})
+        for name in FILESYSTEM_TOOLS:
+            entry = TOOL_REGISTRY[name]
             self.assertEqual(entry["category"], "filesystem")
             self.assertIs(entry["fn"], FILESYSTEM_TOOLS[name]["fn"])
 

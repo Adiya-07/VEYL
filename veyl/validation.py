@@ -37,6 +37,14 @@ def validate_arguments(name: str, args: object, schema: dict) -> dict:
         elif expected == "boolean":
             if type(value) is not bool:
                 raise ArgumentValidationError(f"'{key}' must be a boolean (true or false).")
+        elif expected == "integer":
+            if type(value) is not int:
+                raise ArgumentValidationError(f"'{key}' must be an integer.")
+            spec = properties[key]
+            if ("minimum" in spec and value < spec["minimum"]
+                    or "maximum" in spec and value > spec["maximum"]
+                    or "enum" in spec and value not in spec["enum"]):
+                raise ArgumentValidationError(f"'{key}' is outside the allowed values.")
         else:
             raise ArgumentValidationError(f"Unsupported schema type for '{key}': {expected}.")
 

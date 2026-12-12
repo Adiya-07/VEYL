@@ -25,10 +25,14 @@ def _selection_identity(path):
 
 class SessionContext:
     def __init__(self, executor=None):
+        self.current_output = None
+        self.recent_files = []
         self.executor = execute_tool_call if executor is None else executor
         self.clear()
 
     def clear(self):
+        self.pending = None
+        self.document_properties = {}
         self.path = None
         self.fingerprint = None
         self.undo_id = None
@@ -95,7 +99,7 @@ class SessionContext:
         """Track the last successful single-file mutation; never parse model prose."""
         # A new search supersedes the active reference, including implicit undo.
         # Read-only directory listings preserve context; writes invalidate it.
-        if name != "list_directory":
+        if name not in {"list_directory", "pdf_page_count"}:
             self.clear()
         outcome = self.executor(name, args)
         if name == "search_files":
@@ -113,13 +117,31 @@ class SessionContext:
                     self.undo_id = undo_id
                 except (OSError, ValueError, RuntimeError, TypeError):
                     self.clear()
-        if "error" not in outcome and name == "create_file":
+        if "error" not in outcome and name in {"create_file", "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert", "pdf_create"}:
             try:
                 self.path = AccessPolicy.load().check(outcome["result"])
                 self.fingerprint = _fingerprint(self.path)
             except (OSError, ValueError, RuntimeError, TypeError, KeyError):
                 self.clear()
+        if "error" not in outcome and name == "pdf_page_count":
+            self.remember(args["source"])
+            self.document_properties["pages"] = outcome["result"]
+        elif self.path and name.startswith("pdf_"):
+            self.current_output = self.path, _selection_identity(self.path)
+            self._recent(self.path)
+        elif self.path:
+            self._recent(self.path)
         return outcome
+
+    def _recent(self, path):
+        self.recent_files = ([(path, _selection_identity(path))] + [item for item in self.recent_files if item[0] != path])[:20]
+
+    def remember(self, value):
+        path = AccessPolicy.load().check(value)
+        fingerprint = _fingerprint(path)
+        self.clear()
+        self.path, self.fingerprint = path, fingerprint
+        self._recent(path)
 
     def resolve(self, write=False):
         if self.selection:
@@ -167,7 +189,20 @@ class SessionContext:
         command = raw.rstrip("?! .")
         if command in {"forget that", "clear context", "forget context"}:
             self.clear()
+            self.recent_files.clear()
+            self.current_output = None
             return "Session context cleared."
+        if command in {"recent files", "where is the output"}:
+            items = self.recent_files if command == "recent files" else [self.current_output]
+            verified = []
+            for item in filter(None, items):
+                try:
+                    path = AccessPolicy.load().check(item[0])
+                    if _selection_identity(path) == item[1]:
+                        verified.append(str(path))
+                except (OSError, ValueError):
+                    continue
+            return "\n".join(verified) or "No verified files available."
         if command in {"show selected files", "show those files", "list those files",
                        "show these files", "where are those files", "where are they"}:
             return self.describe_selection()
