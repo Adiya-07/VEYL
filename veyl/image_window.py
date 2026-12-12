@@ -8,7 +8,7 @@ from PIL import ImageTk
 from .images import inspect_image, photos_to_pdf, preview_image, resize_image
 from .path_policy import DEFAULT_WORKSPACE
 
-_IMAGE_FILES = [("Images", "*.png *.jpg *.jpeg")]
+_IMAGE_FILES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff")]
 
 
 class ImageWindow:
@@ -122,6 +122,8 @@ class ImageWindow:
             return
         try:
             if self.resize:
+                if not messagebox.askyesno("Confirm resize", f"Resize to {width} pixels wide?\nSave to {target}?", parent=self.root):
+                    return
                 result = resize_image(self.items[0], target, width)
             else:
                 order = "\n".join(f"{i}. {item[0]}" for i, item in enumerate(self.items, 1))

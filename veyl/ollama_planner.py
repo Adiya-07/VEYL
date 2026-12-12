@@ -62,6 +62,18 @@ class OllamaPlanner:
                   "Use clarify for ambiguous, unsupported, compound or negated requests.")
         return self._classify(text, prompt)
 
+    def classify_conversion(self, text):
+        prompt = ('Return JSON with exactly intent, source, format, all strings. '
+                  'For one requested file conversion use intent convert, copy the literal filename '
+                  'or pronoun and target format from the user. Do not invent names. '
+                  'For anything ambiguous, compound, negated, or informational use intent clarify '
+                  'and empty source and format. Example: "I need photo.png as a jpg" -> '
+                  '{"intent":"convert","source":"photo.png","format":"jpg"}.')
+        try:
+            return self._classify(text, prompt)
+        except Exception as exc:
+            raise ValueError("Local AI unavailable; try an explicit conversion command.") from exc
+
     def classify(self, text):
         return self._classify(text, PROMPT)
 

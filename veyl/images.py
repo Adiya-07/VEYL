@@ -183,3 +183,30 @@ def edit_image(item, destination, operation, *, box=None):
             return True
 
     return transform_file(source, destination, transform, validate, source_identity=identity)
+
+def compress_image(item, destination, quality):
+    """Lossy JPEG/WebP compression; export only a smaller verified copy."""
+    source, identity, size = item
+    fmt = _FORMATS.get(Path(destination).suffix.lower())
+    if fmt not in {"JPEG", "WEBP"} or type(quality) is not int or not 1 <= quality <= 95:
+        raise PathDenied("Use JPEG or WebP and quality 1 through 95.")
+
+    def transform(snapshot, output):
+        with _read_image(snapshot) as image:
+            if fmt == "JPEG":
+                with _rgb(image) as rgb:
+                    rgb.save(output, format=fmt, quality=quality, optimize=True)
+            else:
+                with image.convert("RGBA") as rgba:
+                    rgba.save(output, format=fmt, quality=quality)
+        if output.stat().st_size >= identity[2]:
+            raise PathDenied("Compression did not produce a smaller copy.")
+
+    def validate(output):
+        with Image.open(output) as image:
+            if image.format != fmt or image.size != size:
+                return False
+            image.load()
+            return True
+
+    return transform_file(source, destination, transform, validate, source_identity=identity)
