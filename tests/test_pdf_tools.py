@@ -434,3 +434,13 @@ class PdfTests(unittest.TestCase):
         self.assertIn("did not make", self.advanced("compress report_compressed.pdf", approve))
         self.assertEqual(len(confirmations), 1)
         self.assertFalse((self.root / "report_compressed_compressed.pdf").exists())
+
+    def test_replacement_keeps_verified_original_backup(self):
+        from veyl.page_editor import save_page_order
+        from veyl.pdf_merge import inspect_input
+        original = self.source.read_bytes()
+        item = inspect_input(self.source)
+        save_page_order(item, self.source, list(range(item[2], 0, -1)), replace=True)
+        backups = list(self.source.parent.glob("veyl-backup-*-"+self.source.name))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_bytes(), original)

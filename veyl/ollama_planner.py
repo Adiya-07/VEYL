@@ -74,6 +74,16 @@ class OllamaPlanner:
         except Exception as exc:
             raise ValueError("Local AI unavailable; try an explicit conversion command.") from exc
 
+    def classify_app(self, text):
+        prompt = ('Return exactly two JSON strings: intent and application. '
+                  'Intent is open, close or clarify. Copy the literal supported app name '
+                  'or explicit app reference from the request. Do not invent applications. '
+                  'Use clarify for ambiguous or compound requests.')
+        try:
+            return self._classify(text, prompt)
+        except Exception as exc:
+            raise ValueError("Local AI unavailable; try an explicit app command.") from exc
+
     def classify(self, text):
         return self._classify(text, PROMPT)
 

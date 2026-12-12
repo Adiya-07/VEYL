@@ -24,7 +24,7 @@ def preview_page(path, identity, page, *, crop=False):
 
 
 def confirm_replacement(title, details):
-    return simpledialog.askstring(title, f"{details}\n\nType REPLACE to confirm.") == "REPLACE"
+    return simpledialog.askstring(title, f"{details}\n\nA verified veyl-backup-* sibling copy will be kept before replacement.\n\nType REPLACE to confirm.") == "REPLACE"
 
 
 class MergeWindow:

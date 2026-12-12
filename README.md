@@ -1,10 +1,10 @@
-# VEYL — Local AI File Assistant
+# VEYL — Local AI Desktop Assistant
 
-Phase 2.1 | Basic PDF engine (development)
+Phase 2 | Desktop tools and local natural-language interaction — v0.2.0 release candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
 
-VEYL is a local, natural-language computer assistant. Its first milestone focuses on filesystem control: the user describes an operation in ordinary language, and VEYL resolves the request into a restricted Python action.
+VEYL is a local, natural-language computer assistant. It combines filesystem control, PDF and media editing, format conversion, ZIP archives and limited Windows application control. The user describes an operation in ordinary language and VEYL resolves the request into a restricted Python action.
 
 No arbitrary shell execution, paid API key or cloud inference is required for the default local setup.
 
@@ -38,9 +38,22 @@ The model proposes an intent, not arbitrary executable code. Python validates th
 - One verified file reference or a bounded selection of up to 100 search results in session memory.
 - File location queries and undo of supported file operations.
 
+### Phase 2 desktop capabilities
+
+| Area | Supported operations |
+|---|---|
+| PDF | Create, count, insert, rotate, remove, extract, merge, split (Windows), rearrange, add/correct supported text, lossless compression |
+| Images | PNG/JPEG/WebP/BMP/TIFF conversion, images to PDF, resize, crop, rotate, flip, compression |
+| Documents | CSV to/from XLSX, TXT to/from DOCX, PDF text extraction |
+| Media | Video format conversion (MP4, MKV, AVI, WebM, MOV), audio conversion (MP3, WAV, FLAC, M4A), extraction, trimming and video compression |
+| Archives | ZIP creation, listing and extraction on supported Windows/Linux systems |
+| Applications | Fixed Windows allowlist: Notepad, Calculator, Paint, File Explorer; launch and request graceful close of supported owned processes (not Explorer) |
+
+Start the desktop interface with `python -m veyl.window` or **VEYL.cmd** on Windows. The terminal and desktop command box share deterministic handlers and selected local-model intent classifiers. These classifiers are constrained by Python validation and cannot execute arbitrary shell commands.
+
 ## Setup
 
-Install Python 3.10+ and [Ollama](https://ollama.com/download), then run:
+Install Python 3.12 (the CI-tested version) and [Ollama](https://ollama.com/download), then run:
 
 ```bash
 ollama pull qwen2.5:3b
@@ -80,7 +93,7 @@ Explicit empty-file creation in an existing named folder can use `create test.tx
 
 Use `find all .pdf files` (including the dot before the extension) to search the configured workspace recursively, or use the existing explicit-path search. Then use `show those files` and `how many files` to inspect the selection. A search replaces the previous active reference and implicit undo pointer, but does not delete persistent undo records. A single search match may be referred to as "it"; multiple matches require an explicit filename for single-file operations. Directory listing preserves the selection; a subsequent write attempt or `forget that` clears it.
 
-Selections are in-memory and all-or-nothing (maximum 100 files), with fresh permission and file metadata checks before resolution. This is not a content hash, a filesystem lock or authorization for future bulk edits. Bulk mutations are not implemented.
+Selections are in-memory and all-or-nothing (maximum 100 files), with fresh permission and file metadata checks before resolution. This is not a content hash, a filesystem lock or authorization for future bulk edits. General bulk filesystem mutations are not implemented; explicit PDF merge and ZIP creation can use the verified selection.
 
 ## Safe transformation foundation (internal)
 
@@ -88,7 +101,7 @@ Selections are in-memory and all-or-nothing (maximum 100 files), with fresh perm
 
 ## Shared frontend execution foundation (internal)
 
-The terminal and future graphical workspaces use `executor.execute_tool_call`. Trusted UI code may provide a `request_user` callback receiving an immutable `ConfirmationRequest` (action, risk tier, canonical plan, warning and prompt). It must return actual user-entered approval text or None when cancelled. The backend still enforces approval tokens, rejects blocked tools, validates arguments, rechecks permissions after approval, and records outcomes. No UI-specific code or new tool is installed. Registered tool calls are serialized per process using a non-blocking lock; overlapping calls are refused. This does not serialize direct recovery/permission/undo commands, other processes or session state, and does not replace the future shared editor controller.
+The terminal and graphical workspaces use `executor.execute_tool_call`. Trusted UI code may provide a `request_user` callback receiving an immutable `ConfirmationRequest` (action, risk tier, canonical plan, warning and prompt). It must return actual user-entered approval text or None when cancelled. The backend still enforces approval tokens, rejects blocked tools, validates arguments, rechecks permissions after approval, and records outcomes. Registered tool calls are serialized per process using a non-blocking lock; overlapping calls are refused. This does not serialize direct recovery/permission/undo commands, other processes or session state, and does not replace the future shared editor controller.
 
 ## Basic PDF commands
 
@@ -99,9 +112,9 @@ Use a disposable, unencrypted PDF in the approved workspace:
 - `remove page 3 from report.pdf`
 - `extract pages 1 to 4 from report.pdf save as extract.pdf`
 
-Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits require approval and never overwrite. Successful exports become the active file reference (`it`).
+Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits require approval and save a new copy by default. Explicit PDF replacement requires separate destructive confirmation and a verified sibling backup. Successful exports become the active file reference (`it`).
 
-The first pypdf engine limits files to 100 MiB and 10000 pages, not resource isolation. Encrypted PDFs and PDFs with AcroForm or Perms entries are refused for editing. Page-level exports may lose document-level metadata, bookmarks, attachments and signatures. Validation checks page count, dimensions and rotation, not rendering fidelity. No editing undo journal, GUI, batch editing or arbitrary PDF-language inference yet. Use trusted disposable PDFs.
+The first pypdf engine limits files to 100 MiB and 10000 pages, not resource isolation. Encrypted PDFs and PDFs with AcroForm or Perms entries are refused for editing. Page-level exports may lose document-level metadata, bookmarks, attachments and signatures. Validation checks page count, dimensions and rotation, not rendering fidelity. No general editing undo journal or arbitrary PDF-language inference. Use trusted disposable PDFs.
 
 ## Access control
 
@@ -167,7 +180,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 python -m unittest discover -s tests -v
 ```
 
-The Windows release-candidate run completed 82 tests in 5.581 seconds: 81 passed, one skipped (symlink creation unavailable in the test environment). Manual Windows checks also demonstrated informal Qwen requests, contextual file operations and undo. The Phase 2.0 development suite subsequently completed a 136-test run successfully on Windows, as reported by the project maintainer; final parser regression checks are additional. These results do not establish complete security or universal model accuracy.
+Phase 2 release-candidate regression run [48956955568](https://github.com/Adiya-07/VEYL/actions/runs/48956955568): Windows 208 passed; Linux 206 passed and 2 skipped. Tests include real local FFmpeg operations, ZIP extraction checks and mocked model/application interactions. Live Windows GUI and local Qwen inference for the new Phase 2 features still require manual smoke testing. These results do not establish complete security or universal model accuracy.
 
 ## Known limitations
 
@@ -182,7 +195,7 @@ The Windows release-candidate run completed 82 tests in 5.581 seconds: 81 passed
 - Phase 1: filesystem control.
 - Phase 1.5: hybrid routing, reliability, recovery, short-term context and performance.
 - Phase 2: file transformation (PDF, conversion/compression, image, media) with on-demand interactive editing; no content generation.
-- Phase 3: application control.
+- Phase 3: expanded application discovery and control beyond the initial Windows allowlist.
 - Phase 4: screen understanding and memory.
 - Phase 5: voice and proactive assistance.
 - Long-term goal: a local AI-native desktop interaction layer.
@@ -197,7 +210,7 @@ The window uses Python with Tk and the project dependencies. Page previews use P
 
 ## VEYL on Windows
 
-Open **VEYL.cmd** for one window with file commands, PDF tools, Photos to PDF, and Resize Image. The command box supports the direct command parser. Try:
+Open **VEYL.cmd** for one window with file commands, PDF tools, Photos to PDF, and Resize Image. The command box supports direct parsing and local model-assisted intent resolution. Try:
 
 - `find all .pdf files` then `merge those PDFs`.
 - `rotate all pages of report.pdf by 90 degrees`.
@@ -207,4 +220,30 @@ Open **VEYL.cmd** for one window with file commands, PDF tools, Photos to PDF, a
 - `split report.pdf after page 2`.
 - `compress report.pdf` to compare sizes and save a smaller lossless copy when possible.
 
-The PDF commands confirm changes and export copies. Images use PNG or JPEG. Photos to PDF keeps the displayed order, with one photo per page. Resize Image keeps the aspect ratio. The window runs locally with Python and the project dependencies. PDF previews use Poppler's pdftoppm.
+PDF commands confirm changes and normally export copies. Explicit replacement retains a verified backup beside the original. Image conversions support PNG, JPEG, WebP, BMP and TIFF. Photos to PDF keeps the displayed order, with one photo per page. Resize Image keeps the aspect ratio. The window runs locally with Python and the project dependencies. PDF previews use Poppler's pdftoppm.
+
+## Phase 2 command examples
+
+Run these on disposable files in an approved workspace.
+
+```text
+convert data.csv to xlsx
+yo turn that document into txt real quick
+flip photo.png horizontally
+trim clip.mp4 from 00:10 to 00:30
+extract audio from that clip as mp3
+zip notes
+show me what's inside that archive
+extract it
+open notepad
+close that app
+```
+
+## Phase 2 release-candidate limitations
+
+- Document exports focus on text or values, not layout fidelity. Word-to-PDF, OCR and multi-sheet Excel conversion are not supported.
+- Media exports re-encode primary streams; subtitles, additional streams and metadata are not preserved. Inputs are limited to 128 MiB and 10 minutes; compression is saved only if smaller.
+- ZIP extraction supports Windows and Linux where no-replace directory publication is available, with a 128 MiB expanded-size and 1,000-entry limit. RAR and 7z are unsupported.
+- PDF replacement saves a verified sibling file named `veyl-backup-...-original.pdf`. These backups are not automatically restored or deleted. Keep separate backups of important files.
+- App control is Windows-only, restricted to four fixed application names and their expected executable locations. Windows may hand off a launch to another process; VEYL will not force-kill or close an unowned process. A close request is not proof that the app closed.
+- Model-assisted routing covers selected intents; other operations use constrained language patterns. Live Qwen quality, GUI responsiveness and Windows application behavior need manual verification. Use this build as a preview, not a production-grade sandbox.

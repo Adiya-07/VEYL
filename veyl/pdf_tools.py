@@ -129,7 +129,7 @@ def replace_pdf_edit(name, args):
 
     source, _ = _check_paths(args["source"], args["source"], replace=True)
     identity = _selection_identity(source)
-    if not confirm("replace_pdf", {"original": str(source), "edit": name}, RiskTier.DESTRUCTIVE):
+    if not confirm("replace_pdf", {"original": str(source), "edit": name, "backup": "Verified veyl-backup-* sibling copy"}, RiskTier.DESTRUCTIVE):
         return "Replacement cancelled."
     mode = name.removeprefix("pdf_")
     first_key = {"insert": "position", "extract": "start"}.get(mode, "page")

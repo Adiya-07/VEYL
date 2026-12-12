@@ -9,6 +9,8 @@ from .conversion_commands import run_conversion_command
 from .image_commands import run_image_command
 from .media_commands import run_media_command
 from .archive_commands import run_archive_command
+from .apps import AppController
+from .app_commands import run_app_command
 from .language import normalize_read_command, run_file_intent
 from .merge_window import MergeWindow
 from .page_editor_window import PageEditorWindow
@@ -17,7 +19,7 @@ from .pdf_commands import run_pdf_command
 from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input
 from .permissions import RiskTier
-from .semantic import NEGATION
+from .semantic import NEGATION, run_semantic
 from .session import SessionContext
 from .split_window import SplitWindow
 
@@ -25,6 +27,9 @@ from .split_window import SplitWindow
 class VeylWindow:
     def __init__(self, root):
         self.root = root
+        from .ollama_planner import OllamaPlanner
+        self.planner = OllamaPlanner()
+        self.apps = AppController()
         self.context = SessionContext(
             executor=lambda name, args: execute_tool_call(name, args, request_user=self.confirm)
         )
@@ -139,8 +144,7 @@ class VeylWindow:
         return "y" if confirmed else None
 
     def classify_conversion(self, text):
-        from .ollama_planner import OllamaPlanner
-        return OllamaPlanner().classify_conversion(text)
+        return self.planner.classify_conversion(text)
 
     def run(self, text):
         text = normalize_read_command(text.strip())
@@ -149,20 +153,23 @@ class VeylWindow:
             return "No action taken. Please clarify your request."
         for action in (
             lambda: self.context.handle(text),
+            lambda: run_app_command(text, self.apps, request_user=self.confirm, classify=self.planner.classify_app),
             lambda: run_archive_command(text, context=self.context, request_user=self.confirm),
             lambda: run_image_command(text, context=self.context, request_user=self.confirm),
             lambda: run_media_command(text, context=self.context, request_user=self.confirm),
             lambda: run_conversion_command(text, context=self.context, request_user=self.confirm,
                                            classify=self.classify_conversion),
-            lambda: run_pdf_command(text, self.context.execute, context=self.context, request_user=self.confirm),
+            lambda: run_pdf_command(text, self.context.execute, context=self.context, request_user=self.confirm, classify=self.planner.classify_pdf),
             lambda: run_file_intent(text, execute=self.context.execute),
             lambda: run_fast_command(text, execute=self.context.execute),
         ):
             result = action()
             if result is not None:
                 return str(result)
-        return ("Try an exact filename, a supported PDF command, or one of the tools below. "
-                "The VEYL terminal is available for broader natural-language requests.")
+        def terminal_only(command):
+            raise ValueError(f"Use the VEYL terminal for {command!r}.")
+        return run_semantic(text, self.planner.classify, terminal_only,
+                            execute=self.context.execute, context=self.context)
 
     def submit(self):
         text = self.entry.get().strip()
