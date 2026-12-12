@@ -37,6 +37,12 @@ Type a request in plain English, 'history' for actions, or 'quit' to exit.
 """
 
 
+def choose_pdf_save(source):
+    print(f"Editing {source}")
+    choice = input("Save a copy [Enter], replace original [r], or cancel [c]? ").strip().lower()
+    return {"": "copy", "r": "replace"}.get(choice)
+
+
 def main():
     print(BANNER)
     cleanup_expired(show=print)
@@ -112,7 +118,7 @@ def main():
             print('No action taken. Please clarify your request.')
             continue
         try:
-            fast_result = run_pdf_command(user_input, context.execute, context=context, classify=planner.classify_pdf)
+            fast_result = run_pdf_command(user_input, context.execute, context=context, classify=planner.classify_pdf, choose_save=choose_pdf_save)
             if fast_result is None:
                 fast_result = run_file_intent(user_input, execute=context.execute)
             if fast_result is None:

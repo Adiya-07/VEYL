@@ -43,7 +43,7 @@ class ConfirmationRequest:
 
 def _terminal_response(request):
     if request.tier == RiskTier.DESTRUCTIVE:
-        print(f"\n⚠️  DESTRUCTIVE ACTION: {request.plan}")
+        print(f"\nWARNING: DESTRUCTIVE ACTION: {request.plan}")
         print(request.warning)
     else:
         print(f"\nVEYL wants to: {request.plan}")
