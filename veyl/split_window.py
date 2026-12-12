@@ -11,6 +11,7 @@ from .merge_window import confirm_replacement, inspect_input, preview_page
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied, safe_path
 from .pdf_assembly import recheck_selection, selection_state, stage_split
 from .session import _selection_identity
+from .editing import preserve_original
 
 
 class OriginalKept(OSError):
@@ -57,6 +58,8 @@ def split_copy(item, after, destination, confirm, *, replace=False):
         os.rename(safe_path(parts), target)
         if replace:
             try:
+                _check_removal(source, identity)
+                preserve_original(source, identity)
                 _check_removal(source, identity)
                 source.unlink()
             except (OSError, ValueError) as exc:
@@ -161,7 +164,7 @@ class SplitWindow:
         destination = Path(parent) / f"{item[0].stem} - Split"
         def confirm(target):
             if replace:
-                return confirm_replacement("Replace original", f"{ranges}\n\nSave both parts in {target} and permanently remove {item[0]}?")
+                return confirm_replacement("Replace original", f"{ranges}\n\nSave both parts in {target} and remove {item[0]} after saving a verified sibling backup?")
             return messagebox.askyesno("Confirm split", f"{ranges}\n\nSave both PDFs in a new folder?\n{target}")
         try:
             result = split_copy(item, after, destination, confirm, replace=replace)

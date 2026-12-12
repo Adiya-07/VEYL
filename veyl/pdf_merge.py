@@ -8,6 +8,7 @@ from .path_policy import AccessPolicy, PathDenied, safe_path
 from .pdf_assembly import recheck_selection, selection_state, stage_merge
 from .pdf_tools import _check_size, _reader
 from .publication import _publish_new
+from .editing import preserve_original
 from .session import _selection_identity
 
 
@@ -50,6 +51,8 @@ def merge_copy(items, output, confirm, *, replace=False):
         stage_merge(snapshots, staged)
         recheck_selection(state, replace=replace)
         if replace:
+            preserve_original(target, dict(inputs)[target])
+            recheck_selection(state, replace=True)
             os.replace(safe_path(staged), target)
         else:
             _publish_new(safe_path(staged), target)
