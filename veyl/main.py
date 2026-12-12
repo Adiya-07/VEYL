@@ -5,9 +5,8 @@ Run with: python -m veyl.main
 Requires Ollama installed and running locally, with a tool-capable model
 pulled (see veyl/ollama_planner.py for setup instructions).
 
-This is Phase 1 of VEYL: natural-language file operations only, with a
-full permission/confirmation layer. No raw shell execution, no app control
-yet — see README.md for the roadmap.
+VEYL provides local file, conversion, editing and allowlisted app commands.
+Operations use the permission/confirmation layer; raw shell execution is not supported.
 """
 
 import sys
@@ -38,7 +37,7 @@ BANNER = r"""
    \ V /  | |___   | |  | |___
     \_/   |_____|  |_|  |_____|
 
-VEYL — Phase 2.1 (filesystem and basic PDF operations) — running locally via Ollama
+VEYL — Phase 2 (local desktop assistant) — running locally via Ollama
 Type a request in plain English, 'history' for actions, or 'quit' to exit.
 """
 
@@ -125,7 +124,7 @@ def main():
             print('No action taken. Please clarify your request.')
             continue
         try:
-            fast_result = run_app_command(user_input, apps)
+            fast_result = run_app_command(user_input, apps, classify=planner.classify_app)
             if fast_result is None:
                 fast_result = run_archive_command(user_input, context=context)
             if fast_result is None:
