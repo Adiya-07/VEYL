@@ -54,3 +54,16 @@ class AppTests(unittest.TestCase):
         self.process.poll.return_value = 0
         self.assertIn("refused", run_app_command("close that app", self.apps, request_user=self.yes))
         self.close.assert_not_called()
+
+    def test_grounded_model_app_command(self):
+        classify = Mock(return_value='{"intent":"open","application":"notepad"}')
+        result = run_app_command("could you fire up notepad for me", self.apps,
+                                 classify=classify, request_user=self.yes)
+        self.assertIn("Launch requested", result)
+        classify.assert_called_once()
+        classify.return_value = '{"intent":"close","application":"paint"}'
+        result = run_app_command("could you shut notepad for me", self.apps,
+                                 classify=classify, request_user=self.yes)
+        self.assertIn("refused", result)
+        self.close.assert_not_called()
+        self.assertIn("Specify", run_app_command("close it", self.apps, request_user=self.yes))
