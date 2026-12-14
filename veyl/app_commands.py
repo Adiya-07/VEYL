@@ -4,6 +4,7 @@ import re
 
 from .apps import APPS, ALIASES
 from .app_discovery import discover_apps, format_inventory
+from .app_registry import register_app, revoke_app, list_registered_apps
 from .conversion_commands import PREFIX, TAIL
 from .semantic import NEGATION
 
@@ -15,6 +16,12 @@ _LIST = re.compile(rf"{PREFIX}(?:list|show)(?: me)? (?:supported |available )?(?
 
 _INVENTORY = re.compile(rf"{PREFIX}(?:list|show)(?: me)? installed (?:apps|applications|software){TAIL}", re.I)
 _FIND_INSTALLED = re.compile(rf"{PREFIX}(?:find|search for) installed app(?:lication)? (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
+
+
+_REGISTER = re.compile(rf'{PREFIX}register app "(?P<alias>[^"\r\n]+)" (?:at|from) "(?P<path>[^"\r\n]+)"{TAIL}', re.I)
+_REVOKE = re.compile(rf'{PREFIX}revoke app "(?P<alias>[^"\r\n]+)"{TAIL}', re.I)
+_REGISTERED = re.compile(rf"{PREFIX}(?:list|show)(?: me)? registered apps{TAIL}", re.I)
+_REGISTRATION_REQUEST = re.compile(rf"{PREFIX}(?:register|revoke) app\b", re.I)
 
 
 _OPEN = re.compile(r"\b(?:open|launch|start|run|bring up|fire up)\b", re.I)
@@ -45,6 +52,22 @@ def run_app_command(text, controller, *, request_user=None, classify=None):
     text = text.strip()
     if NEGATION.search(text):
         return None
+    if _REGISTERED.fullmatch(text):
+        try:
+            return list_registered_apps()
+        except (OSError, ValueError) as exc:
+            return f"Application registry refused: {exc}"
+    if _REGISTRATION_REQUEST.match(text):
+        try:
+            match = _REGISTER.fullmatch(text)
+            if match:
+                return register_app(match["alias"], match["path"], request_user=request_user)
+            match = _REVOKE.fullmatch(text)
+            if match:
+                return revoke_app(match["alias"], request_user=request_user)
+            return 'Use register app "NAME" at "ABSOLUTE EXE PATH", or revoke app "NAME".'
+        except (OSError, ValueError, RuntimeError) as exc:
+            return f"Application registration refused: {exc}"
     if _LIST.fullmatch(text):
         return controller.list_apps()
     inventory_match = _FIND_INSTALLED.fullmatch(text)
