@@ -4,6 +4,7 @@ import re
 
 from .apps import APPS, ALIASES
 from .app_discovery import discover_apps, format_inventory
+from .running_windows import discover_windows, format_windows
 from .app_registry import register_app, revoke_app, list_registered_apps, registered_names
 from .conversion_commands import PREFIX, TAIL
 from .semantic import NEGATION
@@ -17,6 +18,10 @@ _LIST = re.compile(rf"{PREFIX}(?:list|show)(?: me)? (?:supported |available )?(?
 _INVENTORY = re.compile(rf"{PREFIX}(?:list|show)(?: me)? installed (?:apps|applications|software){TAIL}", re.I)
 _FIND_INSTALLED = re.compile(rf"{PREFIX}(?:find|search for) installed app(?:lication)? (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 
+
+_WINDOWS = re.compile(rf"{PREFIX}(?:(?:list|show)(?: me)? (?:running apps|open windows|running windows)|what apps are (?:currently )?open){TAIL}", re.I)
+_FIND_WINDOW = re.compile(rf"{PREFIX}(?:find|search for) (?:my )?window (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
+_IS_RUNNING = re.compile(rf"{PREFIX}is (?P<query>[^?!\r\n]{{1,120}}?) running{TAIL}", re.I)
 
 _REGISTER = re.compile(rf'{PREFIX}register app "(?P<alias>[^"\r\n]+)" (?:at|from) "(?P<path>[^"\r\n]+)"{TAIL}', re.I)
 _REVOKE = re.compile(rf'{PREFIX}revoke app "(?P<alias>[^"\r\n]+)"{TAIL}', re.I)
@@ -52,6 +57,12 @@ def run_app_command(text, controller, *, request_user=None, classify=None):
     text = text.strip()
     if NEGATION.search(text):
         return None
+    window_match = _FIND_WINDOW.fullmatch(text) or _IS_RUNNING.fullmatch(text)
+    if _WINDOWS.fullmatch(text) or window_match:
+        try:
+            return format_windows(discover_windows(), window_match["query"] if window_match else None)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return f"Window discovery refused: {exc}"
     if _REGISTERED.fullmatch(text):
         try:
             return list_registered_apps()
