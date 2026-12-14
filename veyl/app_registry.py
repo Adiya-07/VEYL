@@ -122,6 +122,17 @@ def registered_app(alias, *, root=None):
     return data
 
 
+def registered_names(*, root=None):
+    """Return validated record aliases, not permission to execute."""
+    root = safe_path(REGISTRY_ROOT if root is None else root)
+    if not root.exists():
+        return ()
+    files = sorted(root.glob("*.json"))
+    if len(files) > MAX_REGISTRATIONS:
+        raise PathDenied("Application registry exceeds its size limit.")
+    return tuple(_read_record(file)["alias"] for file in files)
+
+
 def list_registered_apps(*, root=None):
     root = safe_path(REGISTRY_ROOT if root is None else root)
     if not root.exists():

@@ -4,7 +4,7 @@ import re
 
 from .apps import APPS, ALIASES
 from .app_discovery import discover_apps, format_inventory
-from .app_registry import register_app, revoke_app, list_registered_apps
+from .app_registry import register_app, revoke_app, list_registered_apps, registered_names
 from .conversion_commands import PREFIX, TAIL
 from .semantic import NEGATION
 
@@ -29,13 +29,13 @@ _CLOSE = re.compile(r"\b(?:close|exit|quit|shut)\b", re.I)
 _MULTI = re.compile(r"\b(?:and|then|or|also|all|every|how|why|kill|force|terminate|delete)\b", re.I)
 
 
-def _model_command(text, classify):
+def _model_command(text, classify, app_pattern=_APP):
     if classify is None or _MULTI.search(text):
         return None
     opening, closing = bool(_OPEN.search(text)), bool(_CLOSE.search(text))
     if opening == closing:
         return None
-    matches = list(re.finditer(r"(?<![\w./\\-])" + _APP + r"(?![\w./\\-])", text, re.I))
+    matches = list(re.finditer(r"(?<![\w./\\-])" + app_pattern + r"(?![\w./\\-])", text, re.I))
     names = [m.group() for m in matches if m.group().lower() != "it"]
     if len(names) != 1:
         return None
@@ -79,13 +79,20 @@ def run_app_command(text, controller, *, request_user=None, classify=None):
             return f"Application discovery refused: {exc}"
     match = _COMMAND.fullmatch(text)
     try:
+        app_pattern = _APP
+        if not match and (_OPEN.search(text) or _CLOSE.search(text)):
+            names = sorted((*APPS, *ALIASES, *registered_names()), key=len, reverse=True)
+            app_pattern = "(?:" + "|".join(re.escape(name) for name in names) + "|it|that app|this app)"
+            match = re.fullmatch(
+                rf"{PREFIX}(?P<verb>open|launch|start|close|exit) (?P<app>{app_pattern}){TAIL}",
+                text, re.I)
         if match:
             name = match["app"]
             verb = match["verb"].lower()
             if name.lower() == "it":
                 return "Specify the application name or say 'that app'."
         else:
-            proposal = _model_command(text, classify)
+            proposal = _model_command(text, classify, app_pattern)
             if proposal is None:
                 return None
             verb, name = proposal

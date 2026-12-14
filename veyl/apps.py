@@ -1,4 +1,4 @@
-"""Windows application control using fixed executable names and owned processes."""
+"""Windows application control using built-in and explicitly registered executables."""
 import ctypes
 import os
 import subprocess
@@ -30,6 +30,11 @@ def _executable(name):
     if not path.is_file():
         raise PathDenied("Supported application is not installed at its expected location.")
     return path
+
+
+def _require_windows():
+    if os.name != "nt":
+        raise PathDenied("Application control currently requires Windows.")
 
 
 def _launch(path):
@@ -86,7 +91,9 @@ class AppController:
             name = self.current
         name = ALIASES.get(name, name)
         if name not in APPS:
-            raise PathDenied("Choose a supported app: " + ", ".join(APPS))
+            from .app_registry import registered_names
+            if name not in registered_names():
+                raise PathDenied("Choose a built-in or explicitly registered application.")
         return name
 
     def list_apps(self):
@@ -105,15 +112,28 @@ class AppController:
 
     def open(self, value, *, request_user=None):
         name = self._name(value)
-        path = _executable(name)
+        record = None
+        if name in APPS:
+            path = _executable(name)
+        else:
+            _require_windows()
+            from .app_registry import registered_app
+            record = registered_app(name)
+            path = Path(record["path"])
         previous = self.processes.get(name)
         if previous is not None and previous.poll() is None:
             self.current = name
             return f"{name} already has a VEYL-launched process."
-        if not confirm("open_application", {"application": name, "executable": str(path)},
+        plan = {"application": name, "executable": str(path), "arguments": []}
+        if record is not None:
+            plan["sha256"] = record["fingerprint"]["sha256"]
+        if not confirm("open_application", plan,
                        RiskTier.REVERSIBLE_WRITE, request_user=request_user):
             return "Application launch cancelled."
-        if _executable(name) != path:
+        if record is not None:
+            if registered_app(name) != record:
+                raise PathDenied("Application registration changed after approval.")
+        elif _executable(name) != path:
             raise PathDenied("Application location changed.")
         process = _launch(path)
         self.processes[name] = process
