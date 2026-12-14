@@ -3,6 +3,7 @@ import json
 import re
 
 from .apps import APPS, ALIASES
+from .app_discovery import discover_apps, format_inventory
 from .conversion_commands import PREFIX, TAIL
 from .semantic import NEGATION
 
@@ -10,6 +11,10 @@ _NAMES = "|".join(re.escape(name) for name in sorted((*APPS, *ALIASES), key=len,
 _APP = rf"(?:{_NAMES}|it|that app|this app)"
 _COMMAND = re.compile(rf"{PREFIX}(?P<verb>open|launch|start|close|exit) (?P<app>{_APP}){TAIL}", re.I)
 _LIST = re.compile(rf"{PREFIX}(?:list|show)(?: me)? (?:supported |available )?(?:apps|applications){TAIL}", re.I)
+
+
+_INVENTORY = re.compile(rf"{PREFIX}(?:list|show)(?: me)? installed (?:apps|applications|software){TAIL}", re.I)
+_FIND_INSTALLED = re.compile(rf"{PREFIX}(?:find|search for) installed app(?:lication)? (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 
 
 _OPEN = re.compile(r"\b(?:open|launch|start|run|bring up|fire up)\b", re.I)
@@ -42,6 +47,13 @@ def run_app_command(text, controller, *, request_user=None, classify=None):
         return None
     if _LIST.fullmatch(text):
         return controller.list_apps()
+    inventory_match = _FIND_INSTALLED.fullmatch(text)
+    if _INVENTORY.fullmatch(text) or inventory_match:
+        try:
+            query = inventory_match["query"] if inventory_match else None
+            return format_inventory(discover_apps(), query)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return f"Application discovery refused: {exc}"
     match = _COMMAND.fullmatch(text)
     try:
         if match:
