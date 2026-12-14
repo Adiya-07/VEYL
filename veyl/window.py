@@ -11,6 +11,7 @@ from .media_commands import run_media_command
 from .archive_commands import run_archive_command
 from .apps import AppController
 from .app_commands import run_app_command
+from .window_session import WindowSession
 from .language import normalize_read_command, run_file_intent
 from .merge_window import MergeWindow
 from .page_editor_window import PageEditorWindow
@@ -30,6 +31,7 @@ class VeylWindow:
         from .ollama_planner import OllamaPlanner
         self.planner = OllamaPlanner()
         self.apps = AppController()
+        self.window_session = WindowSession()
         self.context = SessionContext(
             executor=lambda name, args: execute_tool_call(name, args, request_user=self.confirm)
         )
@@ -148,12 +150,15 @@ class VeylWindow:
 
     def run(self, text):
         text = normalize_read_command(text.strip())
+        if text.lower() in {"forget that", "clear context", "forget context"}:
+            self.window_session.clear()
         if NEGATION.search(text):
             self.context.clear()
+            self.window_session.clear()
             return "No action taken. Please clarify your request."
         for action in (
             lambda: self.context.handle(text),
-            lambda: run_app_command(text, self.apps, request_user=self.confirm, classify=self.planner.classify_app),
+            lambda: run_app_command(text, self.apps, request_user=self.confirm, classify=self.planner.classify_app, window_session=self.window_session),
             lambda: run_archive_command(text, context=self.context, request_user=self.confirm),
             lambda: run_image_command(text, context=self.context, request_user=self.confirm),
             lambda: run_media_command(text, context=self.context, request_user=self.confirm),
@@ -179,6 +184,7 @@ class VeylWindow:
         try:
             result = self.run(text)
         except Exception as exc:
+            self.window_session.clear()
             result = f"Request failed: {exc}"
         self.results.configure(state="normal")
         self.results.insert("end", f"You: {text}\n{result}\n\n")
