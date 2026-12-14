@@ -62,7 +62,7 @@ class WindowsBackend:
                     {"minimize": 6, "maximize": 3, "restore": 9}[action]))
 
 
-def control_window(action, query, *, request_user=None, backend=None, expected=None):
+def control_window(action, query, *, request_user=None, backend=None, expected=None, validate=None):
     if action not in {"focus", "minimize", "maximize", "restore"}:
         raise PathDenied("Unsupported window action.")
     query = _clean(query).casefold()
@@ -77,11 +77,15 @@ def control_window(action, query, *, request_user=None, backend=None, expected=N
     target = candidates[0]
     if expected is not None and target != expected:
         raise PathDenied("Remembered window identity changed; no action taken.")
+    if validate is not None:
+        validate()
     if not confirm("control_window", {"action": action, "title": _clean(target.title),
                    "pid": target.pid}, RiskTier.REVERSIBLE_WRITE, request_user=request_user):
         return "Window action cancelled."
     if matches() != [target]:
         raise PathDenied("Window identity changed after approval.")
+    if validate is not None:
+        validate()
     if not backend.apply(action, target):
         return "Windows did not accept the window action."
     return f"Window {action} requested: {_clean(target.title)}."

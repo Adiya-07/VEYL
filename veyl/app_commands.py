@@ -69,6 +69,8 @@ def _model_command(text, classify, app_pattern=_APP):
 def run_app_command(text, controller, *, request_user=None, classify=None, window_session=None):
     text = text.strip()
     if NEGATION.search(text):
+        if window_session is not None:
+            window_session.clear()
         return None
     remember = _REMEMBER_WINDOW.fullmatch(text)
     follow = _FOLLOW_WINDOW.fullmatch(text)

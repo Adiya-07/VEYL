@@ -38,7 +38,7 @@ BANNER = r"""
    \ V /  | |___   | |  | |___
     \_/   |_____|  |_|  |_____|
 
-VEYL — Phase 2 (local desktop assistant) — running locally via Ollama
+VEYL — Phase 3 (local desktop assistant) — running locally via Ollama
 Type a request in plain English, 'history' for actions, or 'quit' to exit.
 """
 
@@ -103,11 +103,13 @@ def main():
 
         if handle_permission(user_input):
             context.clear()
+            window_session.clear()
             continue
 
         if handle_recovery(user_input):
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:
                 context.clear()
+                window_session.clear()
             continue
 
         if user_input.lower() in {"forget that", "clear context", "forget context"}:
@@ -120,11 +122,13 @@ def main():
         if handle_undo(user_input):
             if user_input.lower() != 'undo list':
                 context.clear()
+                window_session.clear()
             continue
 
         started = perf_counter()
         if NEGATION.search(user_input):
             context.clear()
+            window_session.clear()
             print('No action taken. Please clarify your request.')
             continue
         try:
@@ -160,9 +164,11 @@ def main():
             print(f"[AI intent + Python | {perf_counter() - started:.2f}s elapsed, including confirmation]")
         except (KeyboardInterrupt, EOFError):
             context.clear()
+            window_session.clear()
             print("\nAction cancelled.")
         except Exception as exc:
             context.clear()
+            window_session.clear()
             print(f"\nIntent processing failed: {exc}. No additional action attempted.")
 
 

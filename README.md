@@ -1,6 +1,6 @@
 # VEYL — Local AI Desktop Assistant
 
-Phase 2 | Desktop tools and local natural-language interaction — v0.2.0 release candidate
+Phase 3 | Expanded Windows application control and desktop context — development candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
 
@@ -50,6 +50,26 @@ The model proposes an intent, not arbitrary executable code. Python validates th
 | Applications | Fixed Windows allowlist: Notepad, Calculator, Paint, File Explorer; launch and request graceful close of supported owned processes (not Explorer) |
 
 Start the desktop interface with `python -m veyl.window` or **VEYL.cmd** on Windows. The terminal and desktop command box share deterministic handlers and selected local-model intent classifiers. These classifiers are constrained by Python validation and cannot execute arbitrary shell commands.
+
+## Phase 3 application and desktop context
+
+Available in the terminal and graphical command box on Windows:
+
+| Request | Behaviour |
+|---|---|
+| list installed apps | Read registry inventory; discovery is not permission to launch |
+| register app "NAME" at "ABSOLUTE EXE PATH" | Explicitly approve an executable registration; its fingerprint is checked before launching |
+| list registered apps / revoke app "NAME" | Inspect or revoke registrations |
+| list running windows | Read visible, titled windows |
+| what app is active? | Read foreground window |
+| inspect window NAME | Read window state and bounds |
+| focus window NAME / minimize window NAME / maximize window NAME / restore window NAME | Confirm one unambiguous window state change |
+| list monitors / describe desktop | Read display geometry or aggregate desktop context |
+| remember window NAME | Keep a unique window reference in memory for two minutes |
+| inspect that window / minimize that window / restore that window | Recheck the remembered target; request fresh approval for state changes |
+| forget that window / clear context | Clear the window reference |
+
+Window references are not persistent and do not authorize writes. State changes recheck the target around approval and reject an expired remembered reference. Windows can still change concurrently between validation and native API execution; the checks are not an OS security boundary. Window titles may change, causing a conservative refusal. Coordinates may be DPI-dependent; an accepted native request is not proof of a completed state change. Discovery and context are on demand, not screenshot capture, OCR, background tracking or long-term memory. The new Windows-specific native features need manual interactive desktop smoke testing even when automated regression tests pass.
 
 ## Setup
 
@@ -176,6 +196,8 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 
 ## Verification
 
+Phase 3.9 baseline: [49326727058](https://github.com/Adiya-07/VEYL/actions/runs/49326727058), Windows 268 passed; Ubuntu 266 passed and 2 skipped. Phase 3.10 integration changes require a fresh regression run.
+
 ```bash
 python -m unittest discover -s tests -v
 ```
@@ -245,5 +267,5 @@ close that app
 - Media exports re-encode primary streams; subtitles, additional streams and metadata are not preserved. Inputs are limited to 128 MiB and 10 minutes; compression is saved only if smaller.
 - ZIP extraction supports Windows and Linux where no-replace directory publication is available, with a 128 MiB expanded-size and 1,000-entry limit. RAR and 7z are unsupported.
 - PDF replacement saves a verified sibling file named `veyl-backup-...-original.pdf`. These backups are not automatically restored or deleted. Keep separate backups of important files.
-- App control is Windows-only, restricted to four fixed application names and their expected executable locations. Windows may hand off a launch to another process; VEYL will not force-kill or close an unowned process. A close request is not proof that the app closed.
+- App control is Windows-only, using four built-in application names and explicitly approved registered executables. Windows may hand off a launch to another process; VEYL will not force-kill or close an unowned process. A close request is not proof that the app closed.
 - Model-assisted routing covers selected intents; other operations use constrained language patterns. Live Qwen quality, GUI responsiveness and Windows application behavior need manual verification. Use this build as a preview, not a production-grade sandbox.

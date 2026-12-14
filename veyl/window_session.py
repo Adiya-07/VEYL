@@ -37,13 +37,21 @@ class WindowSession:
             self.clear()
             raise PathDenied("No current remembered window. Say 'remember window NAME'.")
         target = self.target
+        expires = self.expires
+
+        def validate():
+            if self.target is not target or self.expires != expires or self.clock() >= expires:
+                raise PathDenied("Remembered window expired or was cleared; no action taken.")
+
         try:
             backend = self.backend_factory()
             query = _clean(target.title)
             if action == "inspect":
-                return inspect_window(query, backend=backend, expected=target)
+                result = inspect_window(query, backend=backend, expected=target)
+                validate()
+                return result
             return control_window(action, query, backend=backend, expected=target,
-                                  request_user=request_user)
+                                  request_user=request_user, validate=validate)
         except (OSError, ValueError, RuntimeError, KeyboardInterrupt, EOFError):
             self.clear()
             raise
