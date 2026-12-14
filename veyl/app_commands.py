@@ -5,6 +5,7 @@ import re
 from .apps import APPS, ALIASES
 from .app_discovery import discover_apps, format_inventory
 from .running_windows import discover_windows, format_windows
+from .window_control import control_window
 from .app_registry import register_app, revoke_app, list_registered_apps, registered_names
 from .conversion_commands import PREFIX, TAIL
 from .semantic import NEGATION
@@ -19,6 +20,7 @@ _INVENTORY = re.compile(rf"{PREFIX}(?:list|show)(?: me)? installed (?:apps|appli
 _FIND_INSTALLED = re.compile(rf"{PREFIX}(?:find|search for) installed app(?:lication)? (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 
 
+_CONTROL_WINDOW = re.compile(rf"{PREFIX}(?P<action>focus|minimize|maximize|restore) window (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 _WINDOWS = re.compile(rf"{PREFIX}(?:(?:list|show)(?: me)? (?:running apps|open windows|running windows)|what apps are (?:currently )?open){TAIL}", re.I)
 _FIND_WINDOW = re.compile(rf"{PREFIX}(?:find|search for) (?:my )?window (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 _IS_RUNNING = re.compile(rf"{PREFIX}is (?P<query>[^?!\r\n]{{1,120}}?) running{TAIL}", re.I)
@@ -57,6 +59,12 @@ def run_app_command(text, controller, *, request_user=None, classify=None):
     text = text.strip()
     if NEGATION.search(text):
         return None
+    control = _CONTROL_WINDOW.fullmatch(text)
+    if control:
+        try:
+            return control_window(control["action"].lower(), control["query"], request_user=request_user)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return f"Window control refused: {exc}"
     window_match = _FIND_WINDOW.fullmatch(text) or _IS_RUNNING.fullmatch(text)
     if _WINDOWS.fullmatch(text) or window_match:
         try:
