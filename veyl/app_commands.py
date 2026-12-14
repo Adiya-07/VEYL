@@ -9,6 +9,7 @@ from .window_control import control_window
 from .foreground_context import foreground_window
 from .window_details import inspect_window
 from .display_context import display_inventory
+from .desktop_context import desktop_context
 from .app_registry import register_app, revoke_app, list_registered_apps, registered_names
 from .conversion_commands import PREFIX, TAIL
 from .semantic import NEGATION
@@ -23,6 +24,7 @@ _INVENTORY = re.compile(rf"{PREFIX}(?:list|show)(?: me)? installed (?:apps|appli
 _FIND_INSTALLED = re.compile(rf"{PREFIX}(?:find|search for) installed app(?:lication)? (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 
 
+_DESKTOP_CONTEXT = re.compile(rf"{PREFIX}(?:show desktop context|describe desktop|summarize desktop){TAIL}", re.I)
 _DISPLAYS = re.compile(rf"{PREFIX}(?:(?:list|show)(?: me)? (?:connected )?(?:displays|monitors)|how many monitors are connected){TAIL}", re.I)
 _WINDOW_DETAILS = re.compile(rf"{PREFIX}(?:inspect window|show window details for) (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 _FOREGROUND = re.compile(rf"{PREFIX}(?:what (?:window|app) is (?:currently )?(?:active|focused)|(?:show|identify)(?: me)? (?:the )?(?:active|foreground|focused) window){TAIL}", re.I)
@@ -65,6 +67,8 @@ def run_app_command(text, controller, *, request_user=None, classify=None):
     text = text.strip()
     if NEGATION.search(text):
         return None
+    if _DESKTOP_CONTEXT.fullmatch(text):
+        return desktop_context()
     if _DISPLAYS.fullmatch(text):
         try:
             return display_inventory()
