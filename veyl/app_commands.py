@@ -24,6 +24,9 @@ _INVENTORY = re.compile(rf"{PREFIX}(?:list|show)(?: me)? installed (?:apps|appli
 _FIND_INSTALLED = re.compile(rf"{PREFIX}(?:find|search for) installed app(?:lication)? (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
 
 
+_REMEMBER_WINDOW = re.compile(rf"{PREFIX}remember window (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
+_FOLLOW_WINDOW = re.compile(rf"{PREFIX}(?P<action>inspect|focus|minimize|maximize|restore) (?:that|the remembered) window{TAIL}", re.I)
+_FORGET_WINDOW = re.compile(rf"{PREFIX}forget (?:that|the remembered) window{TAIL}", re.I)
 _DESKTOP_CONTEXT = re.compile(rf"{PREFIX}(?:show desktop context|describe desktop|summarize desktop){TAIL}", re.I)
 _DISPLAYS = re.compile(rf"{PREFIX}(?:(?:list|show)(?: me)? (?:connected )?(?:displays|monitors)|how many monitors are connected){TAIL}", re.I)
 _WINDOW_DETAILS = re.compile(rf"{PREFIX}(?:inspect window|show window details for) (?P<query>[^?!\r\n]{{1,120}}?){TAIL}", re.I)
@@ -63,10 +66,25 @@ def _model_command(text, classify, app_pattern=_APP):
     return expected, names[0]
 
 
-def run_app_command(text, controller, *, request_user=None, classify=None):
+def run_app_command(text, controller, *, request_user=None, classify=None, window_session=None):
     text = text.strip()
     if NEGATION.search(text):
         return None
+    remember = _REMEMBER_WINDOW.fullmatch(text)
+    follow = _FOLLOW_WINDOW.fullmatch(text)
+    forget = _FORGET_WINDOW.fullmatch(text)
+    if remember or follow or forget:
+        if window_session is None:
+            return "Window session unavailable."
+        try:
+            if remember:
+                return window_session.remember(remember["query"])
+            if forget:
+                window_session.clear()
+                return "Remembered window cleared."
+            return window_session.follow(follow["action"].lower(), request_user=request_user)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return f"Window session refused: {exc}"
     if _DESKTOP_CONTEXT.fullmatch(text):
         return desktop_context()
     if _DISPLAYS.fullmatch(text):

@@ -22,7 +22,7 @@ def _details(backend, target):
     return state, (rect.left, rect.top, rect.right, rect.bottom)
 
 
-def inspect_window(query, backend=None, details=None):
+def inspect_window(query, backend=None, details=None, *, expected=None):
     query = _clean(query).casefold()
     if not query:
         raise PathDenied("Specify a window title.")
@@ -36,6 +36,8 @@ def inspect_window(query, backend=None, details=None):
     if len(rows) != 1:
         raise PathDenied("Choose a unique visible window title.")
     target = rows[0]
+    if expected is not None and target != expected:
+        raise PathDenied("Remembered window identity changed.")
     state, (left, top, right, bottom) = details(backend, target)
     if matches() != [target]:
         raise PathDenied("Window identity changed; try again.")

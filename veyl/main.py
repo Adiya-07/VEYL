@@ -18,6 +18,7 @@ from .media_commands import run_media_command
 from .archive_commands import run_archive_command
 from .apps import AppController
 from .app_commands import run_app_command
+from .window_session import WindowSession
 from .pdf_commands import run_pdf_command
 from .ollama_planner import OllamaPlanner
 from .executor import execute_tool_call, print_history
@@ -71,6 +72,7 @@ def main():
     print("Type undo list to see reversible file operations; undo <ID> to reverse one.")
     context = SessionContext()
     apps = AppController()
+    window_session = WindowSession()
     def read_command(command):
         if command == 'history':
             print_history()
@@ -108,6 +110,8 @@ def main():
                 context.clear()
             continue
 
+        if user_input.lower() in {"forget that", "clear context", "forget context"}:
+            window_session.clear()
         contextual = context.handle(user_input)
         if contextual is not None:
             print(contextual)
@@ -124,7 +128,7 @@ def main():
             print('No action taken. Please clarify your request.')
             continue
         try:
-            fast_result = run_app_command(user_input, apps, classify=planner.classify_app)
+            fast_result = run_app_command(user_input, apps, classify=planner.classify_app, window_session=window_session)
             if fast_result is None:
                 fast_result = run_archive_command(user_input, context=context)
             if fast_result is None:
@@ -141,6 +145,7 @@ def main():
                 fast_result = run_fast_command(user_input, execute=context.execute)
         except (KeyboardInterrupt, EOFError):
             context.clear()
+            window_session.clear()
             print("\nAction cancelled.")
             continue
         if fast_result is not None:
