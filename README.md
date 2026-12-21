@@ -105,7 +105,7 @@ undo
 recycle bin
 ```
 
-Informal requests are interpreted by the local model. Exact commands may run entirely in Python. The CLI reports elapsed time, which may include user confirmation and model loading.
+Grounded conversational commands run entirely in Python, even when Ollama is unavailable. Other supported formulations may use the local model; unsupported requests are clarified. The CLI reports elapsed time, which may include user confirmation and model loading.
 
 Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension; extensionless files require explicit wording such as `create a file called notes in backup`. The common executor still validates the target and requests confirmation.
 
@@ -121,9 +121,95 @@ Common conversational commands use a deterministic local parser before the gener
 | `get rid of demo.txt` | Move the file to recovery only after the destructive confirmation. |
 | `show me all PDFs` | Search the approved workspace for PDF files, ignoring extension case. |
 | `where is "my notes.txt"?` | Find an exact filename and remember it only if there is one verified match. |
-| `I need demo.txt moved to backup` | Model-assisted interpretation; the action and argument roles must match independently parsed text. |
+| `I need demo.txt moved to backup` | Local passive-request interpretation; exact action and argument roles are grounded. |
 
-Polite wrappers and extra spaces outside quotes are accepted without rewriting filename spelling. Quote filenames with spaces or words like "not" and "and". Ambiguous, conditional, negated, compound, and informational mutation requests are refused. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; this is deliberately constrained language understanding, not unrestricted natural-language execution. Model-assisted commands are still subject to the same permission and confirmation gates.
+Names of existing files do not need an extension. VEYL searches the approved workspace for exact case-insensitive names or stems, including subfolders. For example, `rename report to final` resolves `report.pdf` if it is the only match and preserves the original extension as `final.pdf`. If there is also a `report.txt`, VEYL lists the matches and waits for a reply such as `PDF`, `the txt one`, a numbered choice, or an exact path. Two PDFs with the same name still require a number or exact path. Choices expire after three minutes; cancel or a new command abandons the old selection. A selection never replaces the separate confirmation for a write or destructive operation. Typographical suggestions never execute automatically.
+
+Polite wrappers, passive requests (e.g. `I need report moved to backup`), and extra spaces outside quotes are accepted. Unquoted multiword names are accepted for common file operations when grammatical roles are clear, e.g. `rename annual report to final report`. Quote names containing delimiters, conjunctions or operation words, and quote names with spaces in specialized document/media commands. Ambiguous, conditional, negated, compound, and informational mutation requests are refused. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; multi-input PDF merges require exact paths if any input is ambiguous. Model-assisted commands use the same permission and confirmation gates.
+
+## High-level language understanding
+
+The terminal and desktop GUI use the same router. Clear, grounded commands
+still take the fast local path without starting Ollama. If a command is
+not understood locally, VEYL asks the local model to interpret meaning into
+one of the supported semantic operations. The model returns structured JSON
+with an action, supporting words from the request, and literal arguments.
+It does not produce executable commands or choose files from the disk.
+
+* An interpretation must have relevant action evidence, allowed fields, and
+  exact arguments copied from the request. Explicitly framed implied goals can
+  be reviewed even without a standard action verb; destructive actions still
+  need an independent action cue. Incorrect JSON, invented paths,
+  contradictory actions, omitted explicit numbers or quoted filenames, and
+  unsupported conditions/compound actions are rejected.
+* Missing required information is requested one field at a time. A concise
+  answer such as `to backup please` or `call it final` fills the pending field.
+  Cancel, context clearing, starting another command, or expiry after three
+  minutes ends the pending dialogue.
+* When an interpretation is complete, review the displayed command and reply
+  `accept plan`. This does **not** replace permission checks, safe path
+  resolution, file identity validation or the normal action confirmation.
+  Ambiguous filename stems still trigger the extension/number/path dialogue.
+* The semantic catalogue covers file management, format search and conversion,
+  PDF page operations, image editing, compression, archives, media trims and
+  audio extraction, allowlisted apps, and window controls. Existing explicit
+  commands remain supported.
+
+Example conversation:
+
+```text
+You: report needs a new name
+VEYL: What exact name should I use?
+You: call it final
+VEYL: I understood this as one action:
+      rename "report" to "final"
+      Reply 'accept plan' to continue, or cancel.
+You: accept plan
+VEYL: [resolve the file and request normal action confirmation]
+```
+
+This layer improves paraphrase recognition and bounded conversational context;
+it is not an unrestricted autonomous planning agent. It does not infer missing
+destinations, authorize actions, execute shell commands, or run arbitrary
+multi-step instructions. The actual interpretation quality depends on the
+local Ollama model; automated tests use controlled model responses to verify
+the schema, dialogue, and execution boundaries.
+
+## Phase 3.5.1 — Contextual file discovery
+
+VEYL can discover files from descriptions instead of requiring an exact name.
+Examples:
+
+| Request | Search criteria |
+| --- | --- |
+| `find the presentation I edited yesterday` | Presentation type, yesterday's local modification time |
+| `where's my insurance hackathon PPT?` | Presentation type and topic words |
+| `find the PDF that contains my semester marks` | PDF text containing the meaningful keywords |
+| `show me videos larger than 100 MB` | Video type and minimum size |
+| `find documents about insurance in backup` | Topic and permitted folder scope |
+
+Search ranks exact filename terms above folder matches, a small local synonym
+dictionary, and document-text matches. It works without Ollama for these
+common forms; the semantic interpreter can propose more unusual discovery
+requests for review. This is lexical and metadata-based discovery, **not**
+an embedding or vector database. Contents never leave the machine and are
+not passed to the LLM.
+
+Only an approved workspace or explicit approved folder is searched. Text,
+CSV, supported Office XML and selectable PDF text are processed locally
+within strict limits. PDF parsing uses a short-lived worker. Scanned PDFs
+require OCR, which is not implemented; unsupported, malformed or encrypted
+documents and resource limits are reported as incomplete content coverage.
+Spreadsheet search covers stored text rather than formula evaluation.
+"Large" means at least 100 MiB; "recently" and "last week" use a rolling
+seven-day modification window. Last-opened history is not inferred.
+
+A discovery displays up to 30 ranked results. **No file becomes the active
+reference automatically.** Say `select result 1` or `select results 1, 3`
+to explicitly choose displayed files. Each identity and permission is checked
+again, and selection expires after three minutes. Existing exact filename
+and extension searches retain their previous behavior. Discovery does not
+change files, guess a mutation target, or replace normal confirmation.
 
 ## Multi-file session selection (Phase 2 foundation)
 

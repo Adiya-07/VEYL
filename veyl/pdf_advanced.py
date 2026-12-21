@@ -9,7 +9,8 @@ from .path_policy import PathDenied
 from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input, merge_copy
 from .permissions import RiskTier, confirm
-from .resolver import discover
+from .resolver import resolve_unique, AmbiguousFile
+from pathlib import Path
 from .session import _selection_identity
 
 _SOURCE = rf"(?P<source>{_TOKEN})"
@@ -20,6 +21,7 @@ _PAGES = rf"{_RANGE}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){_RANGE})*"
 _COMMANDS = [
     ("merge", rf"merge (?P<sources>those pdfs|{_TOKEN}(?: and {_TOKEN})+){_DEST}"),
     ("compress", rf"compress {_SOURCE}{_DEST}"),
+    ("compress", rf"make {_SOURCE} smaller{_DEST}"),
     ("rotate", rf"rotate all pages(?: (?:of|in) {_SOURCE})? by (?P<angle>{_NUM}) degrees?{_DEST}"),
     ("extract", rf"extract pages (?P<pages>{_PAGES})(?: from {_SOURCE})?{_DEST}"),
     ("remove", rf"remove pages (?P<pages>{_PAGES})(?: from {_SOURCE})?{_DEST}"),
@@ -46,11 +48,7 @@ def _source(token, context, policy, workspace):
         if context is None:
             raise PathDenied("Specify a PDF filename.")
         return context.resolve()
-    name = _unquote(token)
-    matches, _ = discover(name, policy, workspace)
-    if len(matches) != 1:
-        raise PathDenied(f"Expected one match for {name!r}. Specify the exact path.")
-    return matches[0]
+    return resolve_unique(_unquote(token), policy, workspace)
 
 
 def run_advanced_pdf(text, context, policy, workspace, resolve_output, request_user=None):
@@ -86,9 +84,11 @@ def run_advanced_pdf(text, context, policy, workspace, resolve_output, request_u
                 }))
             else:
                 token = fields.get("source")
-                if operation == "compress" and token.lower() != "it" and not _unquote(token).lower().endswith(".pdf"):
+                if operation == "compress" and token.lower() != "it" and Path(_unquote(token)).suffix.lower() not in {"", ".pdf"}:
                     return None
                 source = _source(token, context, policy, workspace)
+                if operation == "compress" and source.suffix.lower() != ".pdf":
+                    return None
                 item = inspect_input(source)
                 if operation == "compress":
                     output = resolve_output(fields.get("destination"), source, "compressed")
@@ -128,6 +128,10 @@ def run_advanced_pdf(text, context, policy, workspace, resolve_output, request_u
             if context is not None:
                 context.remember(result)
             return f"Saved: {result}"
+        except AmbiguousFile as exc:
+            if operation == "merge":
+                return str(exc) + "\nUse exact paths for each merge input."
+            raise
         except (OSError, ValueError, RuntimeError, PdfReadError) as exc:
             return f"PDF request refused: {exc}"
     return None

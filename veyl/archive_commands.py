@@ -8,6 +8,7 @@ from .conversion_commands import PREFIX, REF, TAIL, resolve_source, resolve_outp
 from .language import _TOKEN, _unquote
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .nlu import is_negated
+from .resolver import AmbiguousFile, clarify
 
 _GROUP = r"(?:those files|these files|selected files|the selected files)"
 _ARCHIVE_REF = r"(?:that archive|this archive|that zip|this zip)"
@@ -49,11 +50,13 @@ def run_archive_command(text, context=None, *, policy=None, workspace=None, requ
             if text.lower().lstrip().startswith("compress"):
                 return None
             return "Choose a .zip output filename."
-        if operation != "create" and not re.fullmatch(rf"{REF}|{_ARCHIVE_REF}", token, re.I) and Path(token).suffix.lower() != ".zip":
+        if operation != "create" and not re.fullmatch(rf"{REF}|{_ARCHIVE_REF}", token, re.I) and Path(token).suffix and Path(token).suffix.lower() != ".zip":
             return None
         try:
             policy = AccessPolicy.load() if policy is None else policy
             workspace = DEFAULT_WORKSPACE if workspace is None else Path(workspace)
+            if operation == "inspect" and not Path(token).suffix and not re.fullmatch(rf"{REF}|{_ARCHIVE_REF}", token, re.I) and policy.check(Path(workspace) / token).is_dir():
+                return None
             sources = _sources(token, context, policy, workspace, operation)
             source = sources[0]
             if operation != "create" and source.suffix.lower() != ".zip":
@@ -72,6 +75,8 @@ def run_archive_command(text, context=None, *, policy=None, workspace=None, requ
                 target = resolve_output(out, source.with_name(source.stem + "_extracted"), workspace)
                 result = extract_zip(source, target, request_user=request_user)
             return f"Saved: {result}" if result else "Archive operation cancelled."
+        except AmbiguousFile as exc:
+            return clarify(exc, context, lambda: run_archive_command(text, context, policy=policy, workspace=workspace, request_user=request_user), policy)
         except (OSError, ValueError, RuntimeError, TypeError, zipfile.BadZipFile) as exc:
             return f"Archive request refused: {exc}"
     return None

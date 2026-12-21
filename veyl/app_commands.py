@@ -43,7 +43,7 @@ _REGISTRATION_REQUEST = re.compile(rf"{PREFIX}(?:register|revoke) app\b", re.I)
 
 _OPEN = re.compile(r"\b(?:open|launch|start|run|bring up|fire up)\b", re.I)
 _CLOSE = re.compile(r"\b(?:close|exit|quit|shut)\b", re.I)
-_MULTI = re.compile(r"\b(?:and|then|or|also|all|every|how|why|kill|force|terminate|delete)\b", re.I)
+_MULTI = re.compile(r"\b(?:and|then|or|also|all|every|how|why|if|unless|when|whether|kill|force|terminate|delete)\b", re.I)
 
 
 def _model_command(text, classify, app_pattern=_APP):

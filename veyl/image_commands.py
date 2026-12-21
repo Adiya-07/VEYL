@@ -8,6 +8,7 @@ from .language import _TOKEN, _unquote
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .permissions import confirm, RiskTier
 from .nlu import is_negated
+from .resolver import AmbiguousFile, clarify
 from .editing import _check_paths
 
 _SOURCE = rf"(?P<source>{SRC})"
@@ -20,7 +21,7 @@ _PATTERNS = (
     ("flip", rf"(?:flip|mirror) {_SOURCE} (?P<axis>horizontally|vertically|horizontal|vertical)"),
     ("crop", rf"crop {_SOURCE} (?:to )?(?P<box>{_N}(?:\s*,\s*{_N}){{3}})"),
     ("compress", rf"compress {_SOURCE}(?: (?:at|to|with) (?:quality )?(?P<quality>{_N})(?: percent|%)?)?"),
-    ("compress", rf"make {_SOURCE} smaller,? quality (?P<quality>{_N})"),
+    ("compress", rf"make {_SOURCE} smaller(?:,? quality (?P<quality>{_N}))?"),
 )
 
 
@@ -34,7 +35,7 @@ def run_image_command(text, context=None, *, policy=None, workspace=None, reques
         fields = match.groupdict()
         token = _unquote(fields["source"])
         try:
-            if not re.fullmatch(REF, token, re.I) and Path(token).suffix.lower() not in _FORMATS:
+            if not re.fullmatch(REF, token, re.I) and Path(token).suffix and Path(token).suffix.lower() not in _FORMATS:
                 return None
             if re.fullmatch(REF, token, re.I) and context is None:
                 return None
@@ -83,6 +84,8 @@ def run_image_command(text, context=None, *, policy=None, workspace=None, reques
             if operation == "compress":
                 return f"Saved: {result} ({item[1][2]} to {Path(result).stat().st_size} bytes)"
             return f"Saved: {result}"
+        except AmbiguousFile as exc:
+            return clarify(exc, context, lambda: run_image_command(text, context, policy=policy, workspace=workspace, request_user=request_user), policy)
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
             return f"Image request refused: {exc}"
     return None

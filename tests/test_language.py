@@ -39,9 +39,11 @@ class LanguageTests(unittest.TestCase):
                              (verb + "_file", {"source": str(self.file),
                                                "destination_folder": str(self.root / "backup")}))
 
-    def test_missing_source_is_not_guessed(self):
+    def test_unique_stem_resolves_but_typos_are_not_guessed(self):
+        self.assertEqual(self.parse("rename notes to study"),
+                         ("rename_file", {"source": str(self.file), "new_name": "study.txt"}))
         with self.assertRaises(PathDenied):
-            self.parse("rename notes to study.txt")
+            self.parse("rename nootes to study.txt")
 
     def test_blocked_source(self):
         self.policy.rules[str(self.file)] = "blocked"

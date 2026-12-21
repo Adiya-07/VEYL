@@ -61,9 +61,9 @@ class SemanticTests(unittest.TestCase):
         self.run_request("move everything to backup", "move", "everything", "backup")
         self.execute.assert_not_called()
 
-    def test_missing_extension(self):
+    def test_rename_preserves_extension(self):
         self.run_request("rename demo.txt to study", "rename", "demo.txt", "study")
-        self.execute.assert_not_called()
+        self.execute.assert_called_once_with("rename_file", {"source": str(self.file), "new_name": "study.txt"})
 
     def test_unapproved_intent(self):
         self.run_request("empty bin", "empty_bin")

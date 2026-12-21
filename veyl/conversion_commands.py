@@ -5,8 +5,9 @@ from pathlib import Path
 from .conversion import convert_file, format_name
 from .language import _TOKEN, _unquote
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
-from .resolver import discover
+from .resolver import resolve_unique, AmbiguousFile, clarify
 from .nlu import is_negated, request_body, strict_json
+from .routing_types import NEEDS_UNDERSTANDING
 
 PREFIX = r"(?:(?:yo|hey|bro|bruh|please|pls|plz)[, ]+)*(?:(?:can|could|would) you |(?:i need|i want) you to |lemme )?"
 REF = r"(?:it|that (?:file|image|photo|document|spreadsheet|video|audio|song|clip)|this (?:file|image|photo|document|spreadsheet|video|audio|song|clip))"
@@ -18,7 +19,7 @@ PATTERN = re.compile(
 )
 _FORMAT = re.compile(r"(?<![\w./\\-])(?:png|jpe?g|webp|bmp|tiff?|pdf|docx|xlsx|csv|txt|mp4|mkv|avi|webm|mov|mp3|wav|flac|m4a)(?![\w./\\-])", re.I)
 _CUE = re.compile(r"\b(?:convert|change|turn|make|need|want|as|format)\b", re.I)
-_UNSAFE = re.compile(r"\b(?:how|why|what|and|then|or|also|after|before|delete|remove|overwrite|replace|all|every|both|save|rename|move|crop|rotate|compress|resize|flip)\b", re.I)
+_UNSAFE = re.compile(r"\b(?:how|why|what|if|unless|when|whether|and|then|or|also|after|before|delete|remove|overwrite|replace|all|every|both|save|rename|move|crop|rotate|compress|resize|flip)\b", re.I)
 
 
 def _model_fields(text, classify):
@@ -50,10 +51,7 @@ def resolve_source(token, context, policy, workspace):
         if context is None:
             raise PathDenied("Specify a filename.")
         return context.resolve()
-    matches, _ = discover(token, policy, workspace)
-    if len(matches) != 1:
-        raise PathDenied("Expected one exact file match. Specify the path.")
-    return matches[0]
+    return resolve_unique(token, policy, workspace)
 
 
 def resolve_output(token, default, workspace):
@@ -63,7 +61,7 @@ def resolve_output(token, default, workspace):
     return target if target.is_absolute() else Path(workspace) / target
 
 
-def run_conversion_command(text, context=None, *, policy=None, workspace=None, request_user=None, classify=None):
+def run_conversion_command(text, context=None, *, policy=None, workspace=None, request_user=None, classify=None, defer_unmatched=False):
     text = text.strip()
     if is_negated(text):
         return None
@@ -76,7 +74,7 @@ def run_conversion_command(text, context=None, *, policy=None, workspace=None, r
             fields = _model_fields(text, classify)
             if fields is None:
                 if re.match(PREFIX + r"convert\b", text, re.I):
-                    return "Specify one exact filename and target format, e.g. convert photo.png to jpg."
+                    return NEEDS_UNDERSTANDING if defer_unmatched else "Specify one exact filename and target format, e.g. convert photo.png to jpg."
                 return None
             source = fields["source"]
         policy = AccessPolicy.load() if policy is None else policy
@@ -92,5 +90,7 @@ def run_conversion_command(text, context=None, *, policy=None, workspace=None, r
         if context is not None:
             context.remember(result)
         return f"Saved: {result}"
+    except AmbiguousFile as exc:
+        return clarify(exc, context, lambda: run_conversion_command(text, context, policy=policy, workspace=workspace, request_user=request_user, classify=classify), policy)
     except (OSError, ValueError, RuntimeError, TypeError, AttributeError) as exc:
         return f"Conversion refused: {exc}"

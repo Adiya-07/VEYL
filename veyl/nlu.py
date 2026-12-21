@@ -22,6 +22,10 @@ _EXTENSIONS = r"pdf|txt|docx|xlsx|csv|png|jpe?g|webp|mp4|mp3|wav|zip|py|json|md"
 _REQUEST_QUESTION = re.compile(r"^(?:(?:yo|hey|bro|bruh|please|pls|plz)[, ]+)*(?:can|could|would) you\b", re.I)
 
 
+def is_request_question(text):
+    return bool(_REQUEST_QUESTION.match(text.strip()))
+
+
 def outside_quotes(text):
     return _QUOTED.sub(lambda match: " " * len(match.group()), text)
 
@@ -92,8 +96,26 @@ _COMMON = [
     ("create_file", _SHORTHAND_CREATE),
     ("create_folder", rf"(?:create|make|add) (?:a )?(?:new )?(?:folder|directory) (?:called |named )?(?P<target>{_TOKEN})"),
     ("list", rf"(?:list (?:the )?contents of|list directory|show(?: me)? (?:what(?:'s| is) in|the contents of)|what(?:'s| is) inside) (?P<target>{_TOKEN})"),
-    ("locate", rf"(?:where (?:is|are)|where can i find|locate|show me (?:the )?location of) (?:the )?(?:file )?(?P<target>{_SOURCE})(?: now)?"),
+    ("locate", rf"(?:find|search for|where (?:is|are)|where can i find|locate|show me (?:the )?location of) (?:the )?(?:file )?(?P<target>{_SOURCE})(?: now)?"),
 ]
+# Allow unquoted multiword filenames with explicit grammatical roles. Reject
+# conjunctions, embedded operations and ambiguous role delimiters; quote literal
+# names that contain those words.
+_PHRASE = r"[\w][\w. -]{0,199}"
+_PHRASES = [
+    ("rename", rf"(?:rename|change the name of) (?:the )?(?:file (?:called |named )?)?(?P<target>{_PHRASE}) (?:to|as) (?P<destination>{_PHRASE})"),
+    ("move", rf"(?:move|put|shift|relocate) (?:the )?(?:file (?:called |named )?)?(?P<target>{_PHRASE}) (?:to|into) (?:the )?(?:folder )?(?P<destination>{_PHRASE})"),
+    ("copy", rf"(?:copy|duplicate) (?:the )?(?:file (?:called |named )?)?(?P<target>{_PHRASE}) (?:to|into) (?:the )?(?:folder )?(?P<destination>{_PHRASE})"),
+    ("delete", rf"(?:delete|trash|remove) (?:the )?(?:file (?:called |named )?)?(?P<target>{_PHRASE})"),
+    ("locate", rf"(?:find|search for|where is|where can i find|locate) (?:the )?(?:file (?:called |named )?)?(?P<target>{_PHRASE})"),
+]
+_PASSIVE_PHRASES = [
+    ("rename", rf"i (?:want|need|would like) (?:the )?(?:file )?(?P<target>{_PHRASE}) (?:to be )?renamed (?:to|as) (?P<destination>{_PHRASE})"),
+    ("move", rf"i (?:want|need|would like) (?:the )?(?:file )?(?P<target>{_PHRASE}) (?:to be )?moved (?:to|into) (?P<destination>{_PHRASE})"),
+    ("copy", rf"i (?:want|need|would like) (?:the )?(?:file )?(?P<target>{_PHRASE}) (?:to be )?copied (?:to|into) (?P<destination>{_PHRASE})"),
+]
+_PHRASE_UNSAFE = re.compile(r"\b(?:and|or|then|also|if|unless|when|whether|to|into|as|from|in|rename|move|copy|delete|trash|remove|create|make|open|close|launch|page|pages|all|every|everything|anything|both|them|these|those|files|folders|directories)\b", re.I)
+
 # Less typical constructions may use the model, but its exact action and
 # argument ordering must agree with one of these independently parsed forms.
 _EXTENDED = [
@@ -134,7 +156,7 @@ def parse_intent(text, *, extended=False):
     plural = _PLURAL.fullmatch(body)
     if plural:
         return _data("search", "*." + plural["ext"].lower())
-    for intent, pattern in _COMMON + (_EXTENDED if extended else []):
+    for intent, pattern in _COMMON + (_EXTENDED if extended else []) + _PHRASES + (_PASSIVE_PHRASES if extended else []):
         match = re.fullmatch(pattern, body, re.I)
         if not match:
             continue
@@ -143,7 +165,13 @@ def parse_intent(text, *, extended=False):
             # A quoted name must not unexpectedly resolve as a pronoun.
             continue
         destination = _literal(match.groupdict().get("destination") or "")
+        if (intent, pattern) in _PHRASES + _PASSIVE_PHRASES:
+            if (any(_PHRASE_UNSAFE.search(value) for value in (target, destination))
+                    or not valid_component(target) or (destination and not valid_component(destination))):
+                continue
         if not _usable(target) or (destination and not _usable(destination)):
+            continue
+        if intent == "locate" and any(char in target for char in "*?"):
             continue
         if intent.startswith("create_"):
             if re.fullmatch(_REF, target, re.I):
@@ -187,7 +215,7 @@ def _pdf_target(value):
     literal = _literal(value)
     if re.fullmatch(_REF, literal, re.I):
         return None if value.startswith(("'", '"')) else "it"
-    return literal if literal.casefold().endswith(".pdf") else None
+    return literal if not re.search(r"\.[^/\\]+$", literal) or literal.casefold().endswith(".pdf") else None
 
 
 def parse_pdf_intent(text):
