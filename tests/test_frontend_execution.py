@@ -115,3 +115,24 @@ class FrontendExecutionTests(unittest.TestCase):
             self.create(cancel)
         self.assertFalse(self.target.exists())
         self.assertIn("result", self.create(lambda _: "y"))
+
+    def test_changed_source_after_approval_is_refused(self):
+        source = self.root / "source.txt"
+        folder = self.root / "folder"
+        folder.mkdir()
+        for action, args, token in (
+            ("delete_file", {"path": str(source)}, "delete_file"),
+            ("rename_file", {"source": str(source), "new_name": "renamed.txt"}, "y"),
+            ("copy_file", {"source": str(source), "destination_folder": str(folder)}, "y"),
+            ("move_file", {"source": str(source), "destination_folder": str(folder)}, "y"),
+        ):
+            with self.subTest(action=action):
+                source.write_text("original")
+                def change(_):
+                    source.write_text("changed after approval")
+                    return token
+                result = execute_tool_call(action, args, request_user=change)
+                self.assertIn("Source changed", result["error"])
+                self.assertEqual(source.read_text(), "changed after approval")
+                self.assertFalse((folder / source.name).exists())
+                self.assertFalse((self.root / "renamed.txt").exists())

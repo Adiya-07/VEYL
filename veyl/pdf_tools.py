@@ -2,7 +2,7 @@
 from pathlib import Path
 from pypdf import PdfReader, PdfWriter
 from .editing import transform_file
-from .path_policy import AccessPolicy, PathDenied, prepare_paths
+from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path
 from .permissions import RiskTier
 
 MAX_BYTES = 100 * 1024 * 1024
@@ -48,7 +48,9 @@ def pdf_create(path, pages=1):
         with staged.open("rb") as stream:
             if len(_reader(stream).pages) != pages:
                 raise PathDenied("PDF verification failed.")
-        _publish_new(staged, policy.check(target, write=True))
+        policy = AccessPolicy.load()
+        policy.check(target.parent, write=True)
+        _publish_new(safe_path(staged), policy.check(target, write=True))
     return str(target)
 
 
@@ -121,7 +123,7 @@ def _export(source, destination, mode, first, last=None, angle=None, *, replace_
     return transform_file(args["source"], args["destination"], transform, validate, replace_identity=replace_identity)
 
 
-def replace_pdf_edit(name, args):
+def replace_pdf_edit(name, args, *, request_user=None, expected_identity=None):
     """Trusted terminal entry point for explicit destructive confirmation."""
     from .editing import _check_paths
     from .permissions import confirm
@@ -129,7 +131,9 @@ def replace_pdf_edit(name, args):
 
     source, _ = _check_paths(args["source"], args["source"], replace=True)
     identity = _selection_identity(source)
-    if not confirm("replace_pdf", {"original": str(source), "edit": name, "backup": "Verified veyl-backup-* sibling copy"}, RiskTier.DESTRUCTIVE):
+    if expected_identity is not None and identity != expected_identity:
+        raise PathDenied("Selected PDF changed before replacement approval.")
+    if not confirm("replace_pdf", {"original": str(source), "edit": name, "backup": "Verified veyl-backup-* sibling copy"}, RiskTier.DESTRUCTIVE, request_user=request_user):
         return "Replacement cancelled."
     mode = name.removeprefix("pdf_")
     first_key = {"insert": "position", "extract": "start"}.get(mode, "page")

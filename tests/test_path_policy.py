@@ -6,7 +6,7 @@ from unittest.mock import patch
 from veyl.path_policy import AccessPolicy, PathDenied, prepare_paths
 from veyl.permission_commands import parse_permission, handle_permission
 from veyl.executor import execute_tool_call
-from veyl.tools import search_files, list_directory
+from veyl.tools import search_files, list_directory, create_folder
 
 
 class PathPolicyTests(unittest.TestCase):
@@ -52,6 +52,15 @@ class PathPolicyTests(unittest.TestCase):
         with patch("veyl.tools.AccessPolicy.load", return_value=self.policy):
             self.assertEqual(search_files(str(self.allowed), "*.txt"), [str(self.source)])
             self.assertEqual(list_directory(str(self.allowed)), [str(self.source)])
+
+    def test_direct_folder_creation_obeys_policy(self):
+        with patch("veyl.tools.AccessPolicy.load", return_value=self.policy):
+            with self.assertRaises(PathDenied):
+                create_folder(str(self.private / "folder"))
+            self.assertFalse((self.private / "folder").exists())
+            target = self.allowed / "new" / "folder"
+            self.assertEqual(create_folder(str(target)), str(target))
+            self.assertTrue(target.is_dir())
 
     def test_config_roundtrip_and_corruption(self):
         config = self.root / "permissions.json"

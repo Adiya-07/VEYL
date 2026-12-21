@@ -85,10 +85,16 @@ class AppController:
         self.processes = {}
         self.current = None
 
+    def forget(self):
+        """Drop the conversational reference without closing any process."""
+        self.current = None
+
     def _name(self, value):
         name = value.strip().casefold()
         if name in {"it", "that app", "this app"}:
             name = self.current
+            if name is None:
+                raise PathDenied("No current application reference. Specify its name.")
         name = ALIASES.get(name, name)
         if name not in APPS:
             from .app_registry import registered_names
@@ -152,6 +158,8 @@ class AppController:
                        "note": "Normal close request; the app may prompt to save."},
                        RiskTier.REVERSIBLE_WRITE, request_user=request_user):
             return "Application close cancelled."
+        if self.processes.get(name) is not process:
+            raise PathDenied("Application process changed after approval.")
         if process.poll() is not None:
             return f"{name} process already exited."
         count = _request_close(process)

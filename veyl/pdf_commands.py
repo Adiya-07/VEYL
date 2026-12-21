@@ -112,9 +112,14 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
                           "pdf_insert": "inserted", "pdf_extract": "extracted"}[name]
                 replace = False
                 if choose_save and not parts.get("destination"):
+                    identity = _selection_identity(source)
                     choice = choose_save(source)
                     if choice is None:
                         return "PDF edit cancelled."
+                    if choice not in {"copy", "replace"}:
+                        raise PathDenied("Invalid save choice.")
+                    if _selection_identity(AccessPolicy.load().check(source)) != identity:
+                        raise PathDenied("Selected PDF changed during save choice.")
                     replace = choice == "replace"
                 dest = (source if replace else _path(parts["destination"], policy, workspace, write=True)
                         if replace or parts.get("destination") else
@@ -128,7 +133,18 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
                         args[key] = int(parts[key])
                 if replace:
                     from .pdf_tools import replace_pdf_edit
-                    return replace_pdf_edit(name, args)
+                    result = replace_pdf_edit(name, args, request_user=request_user,
+                                              expected_identity=identity)
+                    if result.startswith("Replaced:") and context is not None:
+                        context.clear()
+                        try:
+                            context.remember(source)
+                            context.current_output = source, _selection_identity(source)
+                        except (OSError, ValueError, RuntimeError):
+                            context.clear()
+                            context.current_output = None
+                            result += "\nReplacement saved, but file context could not be verified."
+                    return result
             result = execute(name, args)
             if "error" in result:
                 return str(result["error"])

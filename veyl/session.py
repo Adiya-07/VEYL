@@ -1,10 +1,9 @@
 """Bounded, in-memory context derived only from verified executor outcomes."""
 import re
-import stat
 from pathlib import Path
 
 from .executor import execute_tool_call
-from .path_policy import AccessPolicy, PathDenied
+from .path_policy import AccessPolicy, PathDenied, file_identity as _selection_identity
 from .undo import undo_action, _load, _validate, _fingerprint
 
 REFERENCE = re.compile(r"^(?:it|that file|this file|that|this)$", re.I)
@@ -14,13 +13,10 @@ UNDO_REQUEST = re.compile(r"^(?:(?:yo|bro|bruh|please|hey)[ ,]+)*(?:undo(?: (?:t
 MAX_SELECTED_FILES = 100
 
 
-def _selection_identity(path):
-    """Cheap metadata snapshot, not a content hash or a filesystem lock."""
-    info = path.stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino:
-        raise PathDenied("Selection requires identifiable regular files.")
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-            info.st_ctime_ns, stat.S_IMODE(info.st_mode))
+def is_context_clear(text):
+    return " ".join(text.lower().split()).rstrip("?! .") in {
+        "forget that", "clear context", "forget context"
+    }
 
 
 class SessionContext:
@@ -187,7 +183,7 @@ class SessionContext:
     def handle(self, text, show=print):
         raw = " ".join(text.lower().split())
         command = raw.rstrip("?! .")
-        if command in {"forget that", "clear context", "forget context"}:
+        if is_context_clear(text):
             self.clear()
             self.recent_files.clear()
             self.current_output = None
