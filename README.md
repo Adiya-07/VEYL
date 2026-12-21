@@ -176,6 +176,90 @@ supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
 
+## Phase 3.5.5 — Performance and diagnostics
+
+VEYL still uses the same local model and security/confirmation layers. The fast
+file resolver scans fresh directory entries for every request, checks access
+before returning any match or suggestion, and never stops before detecting
+duplicate names. It only performs fuzzy matching when no exact result exists.
+Typed discovery uses a cheap type filter before access checks and computes
+folder/topic tokens once per scope. No persistent filename or content index
+is created, and the existing search bounds still apply.
+
+The default semantic prompt uses a compact catalog preserving every operation
+and argument, with the same grounded decoder. The previous full prompt is
+available for comparison or if a model interprets the compact version less
+accurately. Tool schemas are only constructed if the older tool-call interface
+is used. No model is loaded on startup just to support ordinary local commands.
+
+In the terminal or desktop command entry:
+
+```text
+performance status
+warm up model
+performance reset
+```
+
+The first command shows session-only aggregate timing and counters: local vs
+model-assisted routing, cache hits/misses, inference wall time, load/prompt/
+generation time and token counts when Ollama returns those metrics. Route time
+includes confirmation waits and excludes context-only commands. It stores
+at most 128 recent timing samples per category, not request text or paths.
+Reset clears metrics only. Warm-up explicitly loads the configured Ollama model
+without asking it to execute anything; it is never initiated automatically.
+
+Configuration is read when VEYL starts. The defaults keep the context at 4096
+tokens, let Ollama choose CPU threads, and retain the model for 10 minutes.
+Longer retention can reduce repeat load delays but keeps model memory occupied.
+
+| Environment variable | Default | Alternatives |
+| --- | --- | --- |
+| `VEYL_OLLAMA_KEEP_ALIVE` | `10m` | `0` (unload), `1m`, `5m`, up to `1h` |
+| `VEYL_OLLAMA_CONTEXT` | `4096` | 4096–8192 tokens; larger context costs memory |
+| `VEYL_OLLAMA_THREADS` | Ollama default | 1–64, only tune after measurement |
+| `VEYL_OLLAMA_PROMPT` | `compact` | `full` for previous prompt |
+
+Invalid values use defaults with a warning in performance status.
+Example PowerShell setting for a lower-residency session:
+
+```powershell
+$env:VEYL_OLLAMA_KEEP_ALIVE = "1m"
+python -m veyl.main
+```
+
+Run the reproducible benchmark from the repository root:
+
+```bash
+python -m veyl.benchmark
+python -m veyl.benchmark --files 1000 --rounds 5
+python -m veyl.benchmark --live
+```
+
+Default benchmark creates and cleans a disposable synthetic workspace; it never
+reads existing user files or calls Ollama. The optional live run sends eight
+synthetic requests, compares grounded interpretations against expected intents
+and literal arguments, times exact repeats, and reports the configured model's
+resident size/VRAM when available. It never executes proposed actions. Run
+again with the full prompt profile to compare local-model interpretation
+quality. The first call is not guaranteed cold, and the model's reported
+residency is not total system memory or total Ollama process RSS. Python peak
+working set is reported separately.
+
+A five-round benchmark in the development environment (1001 synthetic files)
+compared the same benchmark against Phase 3.5.4:
+
+| Operation | Median before | Median after |
+| --- | ---: | ---: |
+| Exact filename lookup | 956.1 ms | 19.3 ms |
+| Fuzzy filename suggestions | 931.5 ms | 28.6 ms |
+| Typed discovery | 1000.7 ms | 186.7 ms |
+| Semantic prompt length | 3905 characters | 2646 characters |
+
+These are measurements for the synthetic fixture, not laptop-wide latency or
+live model speed. Exact times vary with OS, filesystem, data distribution and
+hardware. Real Ollama inference speed and compact-prompt quality must be
+measured using the live benchmark on the target machine.
+
 ## Phase 3.5.4 — Verified workflow recovery
 
 Accepted workflows with writes create a local recovery journal under VEYL's
@@ -441,6 +525,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | main.py | CLI routing |
 | fast_path.py, language.py | Deterministic parsing and aliases |
 | ollama_planner.py, semantic.py | Local model intent extraction, validation and resolution |
+| performance.py, benchmark.py | Bounded timing diagnostics and disposable local/live benchmarks |
 | session.py | Verified short-term file context |
 | workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
 | workflow_recovery.py | Local workflow journal, explicit rollback review and conservative reverse execution |

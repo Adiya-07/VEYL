@@ -20,12 +20,13 @@ Setup:
 
 import os
 from collections import OrderedDict
-from time import monotonic
+from time import monotonic, perf_counter
 import platform
 from pathlib import Path
 
 from .tools import ollama_tool_schemas
 from .semantic import PROMPT
+from .performance import ModelSettings, PerformanceStats
 
 CACHE_LIMIT = 32
 CACHE_SECONDS = 120
@@ -59,11 +60,45 @@ def _chat(**kwargs):
     return ollama.chat(**kwargs)
 
 
+def _generate(**kwargs):
+    """Load the model on explicit request, never on application startup."""
+    try:
+        import ollama
+    except ImportError as exc:
+        raise RuntimeError("Ollama client unavailable. Install requirements.") from exc
+    return ollama.generate(**kwargs)
+
+
 class OllamaPlanner:
-    def __init__(self, model: str | None = None):
+    def __init__(self, model: str | None = None, *, settings=None):
         self.model = model or MODEL
-        self.tools = ollama_tool_schemas()
+        self.settings = ModelSettings.load() if settings is None else settings
+        self.performance = PerformanceStats()
+        self._tools = None
         self._understanding_cache = OrderedDict()
+
+    @property
+    def tools(self):
+        if self._tools is None:
+            self._tools = ollama_tool_schemas()
+        return self._tools
+
+    def _measure(self, call, *, warmup=False, **kwargs):
+        start = perf_counter()
+        try:
+            response = call(**kwargs)
+        except Exception:
+            self.performance.model_result(perf_counter() - start, warmup=warmup, error=True)
+            raise
+        self.performance.model_result(perf_counter() - start, response, warmup=warmup)
+        return response
+
+    def warm_up(self):
+        if self.settings.keep_alive == 0:
+            return "Warm-up disabled: VEYL_OLLAMA_KEEP_ALIVE is 0."
+        self._measure(_generate, warmup=True, model=self.model, prompt="",
+                      keep_alive=self.settings.keep_alive, options=self.settings.options())
+        return f"Model warm-up completed. Ollama retention: {self.settings.keep_alive}s."
 
     def classify_pdf(self, text):
         prompt = ("Return JSON for one explicit PDF operation: pdf_rotate(page,angle clockwise), "
@@ -106,17 +141,19 @@ class OllamaPlanner:
             raise ValueError("Unsupported or ambiguous request.")
         # Cache only the exact, grounded interpretation. Never cache a
         # resolved path, confirmation, tool result, or incomplete dialogue.
-        key = (self.model, text)
+        key = (self.model, self.settings, text)
         cached = self._understanding_cache.pop(key, None)
         if cached is not None and monotonic() <= cached[0]:
             try:
                 interpretation = decode(cached[1], text)
                 if interpretation is not None and not interpretation.missing:
                     self._understanding_cache[key] = cached
+                    self.performance.cache_hits += 1
                     return cached[1]
             except (ValueError, RuntimeError, OSError):
                 pass
-        raw = self._classify(text, model_prompt())
+        self.performance.cache_misses += 1
+        raw = self._classify(text, model_prompt(self.settings.compact_prompt))
         try:
             interpretation = decode(raw, text)
             if interpretation is not None and not interpretation.missing:
@@ -131,11 +168,11 @@ class OllamaPlanner:
         return self._classify(text, PROMPT)
 
     def _classify(self, text, prompt):
-        response = _chat(model=self.model,
-                               messages=[{"role": "system", "content": prompt},
-                                         {"role": "user", "content": text}],
-                               format="json", options={"temperature": 0, "num_ctx": 4096, "num_predict": 350},
-                               keep_alive="5m")
+        response = self._measure(
+            _chat, model=self.model,
+            messages=[{"role": "system", "content": prompt}, {"role": "user", "content": text}],
+            format="json", options=self.settings.options(prediction_limit=350),
+            keep_alive=self.settings.keep_alive)
         return response["message"]["content"]
 
     def run_turn(self, messages: list[dict]) -> dict:
@@ -147,11 +184,11 @@ class OllamaPlanner:
         else:
             os_context += " Use native absolute paths or ~/ paths."
         full_messages = [{"role": "system", "content": SYSTEM_PROMPT + os_context}] + messages
-        response = _chat(
-            model=self.model,
+        response = self._measure(
+            _chat, model=self.model,
             messages=full_messages,
             tools=self.tools,
-            options={"num_ctx": 4096, "temperature": 0.1},
-            keep_alive="5m",
+            options=self.settings.options(temperature=0.1),
+            keep_alive=self.settings.keep_alive,
         )
         return response["message"].model_dump(exclude_none=True)

@@ -65,6 +65,7 @@ def main():
     print("Type recycle bin to list deleted files; restore <ID> to recover one.")
     print("Type undo list to see reversible file operations; undo <ID> to reverse one.")
     print("Workflow recovery: workflow history, rollback last workflow.")
+    print("Performance: performance status, performance reset, warm up model.")
     print("Optional persistent file memory: memory on, memory status, recall last output.")
     context = SessionContext()
     apps = AppController()
