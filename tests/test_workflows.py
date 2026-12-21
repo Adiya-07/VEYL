@@ -25,6 +25,8 @@ class WorkflowTests(unittest.TestCase):
             ("veyl.workflows.DEFAULT_WORKSPACE", self.workspace),
             ("veyl.executor.LOG_PATH", self.root / "history.jsonl"),
             ("veyl.undo.UNDO_ROOT", self.root / "undo"),
+            ("veyl.workflow_recovery.JOURNAL_ROOT", self.root / "workflows"),
+            ("veyl.recovery.RECOVERY_ROOT", self.root / "recovery"),
         ]:
             patcher = patch(target, return_value=value) if target.endswith(".load") else patch(target, value)
             patcher.start()
@@ -49,6 +51,186 @@ class WorkflowTests(unittest.TestCase):
 
     def accept(self):
         return self.route("accept workflow")
+
+    def test_rollback_copy_rename_folder_after_restart(self):
+        from veyl.recovery import list_recovery
+        from veyl.undo import list_undo
+        original = self.put("report.txt")
+        self.route("create a folder called Backup, then copy report into it, then rename it to final")
+        self.assertIn("3/3 steps", self.accept())
+        self.context = SessionContext(self.executor)
+        self.assertIn("completed", self.route("workflow history"))
+        preview = self.route("undo last workflow")
+        self.assertIn("Review rollback", preview)
+        self.assertTrue((self.workspace / "Backup/final.txt").is_file())
+        self.assertIn("Review rollback", self.route("yes"))
+        self.assertIn("3 change(s) reversed", self.route("confirm rollback"))
+        self.assertEqual(original.read_text(), "test data")
+        self.assertFalse((self.workspace / "Backup").exists())
+        self.assertEqual(len(list_recovery()), 1)
+        self.assertEqual({record["state"] for record in list_undo()}, {"done"})
+        self.assertIn("rolled_back", self.route("workflow history"))
+        self.assertIn("refused", self.route("rollback last workflow"))
+        self.planner.understand.assert_not_called()
+
+    def test_rollback_created_file_moved_and_folder(self):
+        self.route("create a folder called Drafts then create notes.txt in Drafts then move it to work")
+        self.assertIn("3/3 steps", self.accept())
+        self.assertIn("Review rollback", self.route("rollback last workflow"))
+        self.assertIn("3 change(s) reversed", self.route("confirm rollback"))
+        self.assertFalse((self.workspace / "notes.txt").exists())
+        self.assertFalse((self.workspace / "Drafts").exists())
+
+    def test_rollback_pdf_exports_does_not_delete_original(self):
+        from pypdf import PdfWriter
+        source = self.workspace / "original.pdf"
+        writer = PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.write(str(source))
+        self.route("find original then rotate page 1 of it by 90 degrees save as turned.pdf")
+        self.assertIn("2/2 steps", self.accept())
+        self.route("rollback last workflow")
+        self.assertIn("1 change(s) reversed", self.route("confirm rollback"))
+        self.assertTrue(source.is_file())
+        self.assertFalse((self.workspace / "turned.pdf").exists())
+
+    def test_rollback_declined_workflow_verified_prefix(self):
+        self.put("report.txt")
+        self.confirm.side_effect = ["y", "n"]
+        self.route("create a folder called Backup then copy report into it")
+        self.assertIn("Workflow ID:", self.accept())
+        self.assertIn("stopped", self.route("workflow history"))
+        self.route("rollback last workflow")
+        self.assertIn("1 change(s) reversed", self.route("confirm rollback"))
+        self.assertFalse((self.workspace / "Backup").exists())
+
+    def test_unverified_step_refuses_rollback_of_prefix(self):
+        self.route("create a folder called Backup then create notes.txt in Backup")
+        def fail_after_first(name, args):
+            if name == "create_file":
+                raise OSError("unknown failure")
+            return execute_tool_call(name, args, request_user=self.confirm)
+        self.executor.side_effect = fail_after_first
+        self.assertIn("stopped at step 2", self.accept())
+        self.assertIn("uncertain", self.route("workflow history"))
+        self.assertIn("refused", self.route("rollback last workflow"))
+        self.assertTrue((self.workspace / "Backup").is_dir())
+
+    def test_rollback_refuses_changed_file_after_review_without_hashing(self):
+        self.route("create a file called draft.txt then rename it to final")
+        self.accept()
+        with patch("veyl.undo._fingerprint", side_effect=AssertionError("unexpected hash")):
+            self.assertIn("completed", self.route("workflow history"))
+            self.assertIn("Review rollback", self.route("rollback last workflow"))
+            self.put("final.txt", "user edit")
+            self.assertIn("File changed", self.route("confirm rollback"))
+        self.assertEqual((self.workspace / "final.txt").read_text(), "user edit")
+        self.assertFalse((self.workspace / "draft.txt").exists())
+
+    def test_recovery_rechecks_identity_after_writing_recycle_metadata(self):
+        from veyl.recovery import recoverable_delete
+        self.route("create a file called draft.txt then create a file called notes.txt")
+        self.accept()
+        self.route("rollback last workflow")
+        def race(path, *, before_move):
+            def edit_then_check(source):
+                source.write_text("new contents", encoding="utf-8")
+                before_move(source)
+            return recoverable_delete(path, before_move=edit_then_check)
+        with patch("veyl.workflow_recovery.recoverable_delete", side_effect=race):
+            self.assertIn("Output changed before recovery", self.route("confirm rollback"))
+        self.assertEqual((self.workspace / "notes.txt").read_text(), "new contents")
+        self.assertTrue((self.workspace / "draft.txt").exists())
+        self.assertIn("uncertain", self.route("workflow history"))
+
+    def test_last_workflow_is_not_an_older_recently_updated_journal(self):
+        from veyl.workflow_recovery import history
+        self.route("create a file called a.txt then create a file called b.txt")
+        self.accept()
+        first = history()[0]["id"]
+        self.route("create a file called c.txt then create a file called d.txt")
+        self.accept()
+        second = history()[0]["id"]
+        self.route("rollback workflow " + first)
+        self.assertIn("2 change(s) reversed", self.route("confirm rollback"))
+        self.assertIn(second, self.route("rollback last workflow"))
+        self.assertIn("2 change(s) reversed", self.route("confirm rollback"))
+
+    def test_rollback_refuses_original_path_collision(self):
+        self.put("report.txt")
+        self.route("find report then rename it to final")
+        self.accept()
+        self.route("rollback last workflow")
+        self.put("report.txt", "new original")
+        self.assertIn("occupied", self.route("confirm rollback"))
+        self.assertEqual((self.workspace / "report.txt").read_text(), "new original")
+        self.assertTrue((self.workspace / "final.txt").exists())
+
+    def test_rollback_stops_at_nonempty_folder_and_can_resume(self):
+        self.route("create a folder called Backup then create notes.txt in Backup")
+        self.accept()
+        self.put("Backup/unrelated.txt", "keep me")
+        self.route("rollback last workflow")
+        self.assertIn("not empty", self.route("confirm rollback"))
+        self.assertFalse((self.workspace / "Backup/notes.txt").exists())
+        self.assertEqual((self.workspace / "Backup/unrelated.txt").read_text(), "keep me")
+        (self.workspace / "Backup/unrelated.txt").unlink()
+        self.route("rollback last workflow")
+        self.assertIn("1 change(s) reversed", self.route("confirm rollback"))
+        self.assertFalse((self.workspace / "Backup").exists())
+
+    def test_rollback_requires_specific_fresh_confirmation(self):
+        self.route("create a file called draft.txt then rename it to final")
+        self.accept()
+        self.route("rollback last workflow")
+        self.assertIn("cancelled", self.route("cancel"))
+        self.assertIn("No rollback", self.route("confirm rollback"))
+        self.route("rollback last workflow")
+        with patch("veyl.workflow_recovery.monotonic", return_value=float("inf")):
+            self.assertIn("expired", self.route("confirm rollback"))
+        self.assertTrue((self.workspace / "final.txt").exists())
+
+    def test_rollback_policy_revoked_after_review(self):
+        self.route("create a file called draft.txt then rename it to final")
+        self.accept()
+        self.route("rollback last workflow")
+        self.policy.rules[str(self.workspace)] = "read_only"
+        self.assertIn("Rollback stopped", self.route("confirm rollback"))
+        self.assertTrue((self.workspace / "final.txt").exists())
+
+    def test_read_only_workflow_does_not_create_journal(self):
+        self.put("report.txt")
+        self.route("find report then list directory work")
+        self.assertIn("2/2 steps", self.accept())
+        self.assertFalse((self.root / "workflows").exists())
+
+    def test_journal_write_failure_prevents_mutations(self):
+        self.route("create a file called draft.txt then rename it to final")
+        with patch("veyl.workflow_recovery._save", side_effect=OSError("disk unavailable")):
+            self.assertIn("No steps ran", self.accept())
+        self.executor.assert_not_called()
+        self.assertFalse((self.workspace / "draft.txt").exists())
+
+    def test_interrupted_journal_is_not_automatically_reversed(self):
+        from veyl.workflow_recovery import history, _save
+        self.route("create a file called draft.txt then rename it to final")
+        self.accept()
+        record = history()[0]
+        record["state"] = "rolling_back"
+        record["steps"][-1]["state"] = "pending"
+        _save(record)
+        self.context = SessionContext(self.executor)
+        self.assertIn("refused", self.route("rollback last workflow"))
+        self.assertTrue((self.workspace / "final.txt").exists())
+
+    def test_journal_uses_existing_output_fingerprint(self):
+        from veyl.session import _fingerprint
+        self.route("create a file called draft.txt then create a file called notes.txt")
+        with patch("veyl.session._fingerprint", wraps=_fingerprint) as existing, \
+                patch("veyl.undo._fingerprint", side_effect=AssertionError("extra hash")):
+            self.assertIn("2/2 steps", self.accept())
+            self.assertEqual(existing.call_count, 2)
+        self.planner.understand.assert_not_called()
 
     def test_sequence_preview_and_real_files(self):
         source = self.put("report.txt")

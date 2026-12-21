@@ -90,7 +90,7 @@ def retention_days():
     return data["days"]
 
 
-def recoverable_delete(path):
+def recoverable_delete(path, *, before_move=None):
     """Move the original file into a unique, protected recovery directory."""
     source = AccessPolicy.load().check(path, write=True)
     if not source.is_file():
@@ -113,6 +113,8 @@ def recoverable_delete(path):
     source = AccessPolicy.load().check(source, write=True)
     if not source.is_file():
         raise PathDenied("Source changed before recovery.")
+    if before_move is not None:
+        before_move(source)
     os.rename(source, entry / "payload")
     return f"Moved {str(source)!r} to recovery. ID: {recovery_id}"
 

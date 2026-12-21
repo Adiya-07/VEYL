@@ -30,6 +30,8 @@ class MemoryTests(unittest.TestCase):
             ("veyl.workflows.DEFAULT_WORKSPACE", self.workspace),
             ("veyl.executor.LOG_PATH", self.root / "history.jsonl"),
             ("veyl.undo.UNDO_ROOT", self.root / "undo"),
+            ("veyl.workflow_recovery.JOURNAL_ROOT", self.root / "workflows"),
+            ("veyl.recovery.RECOVERY_ROOT", self.root / "recovery"),
         ]:
             patcher = patch(target, return_value=value) if target.endswith(".load") else patch(target, value)
             patcher.start()
