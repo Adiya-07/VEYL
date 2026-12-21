@@ -21,7 +21,7 @@ from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input
 from .permissions import RiskTier
 from .semantic import NEGATION, run_semantic
-from .session import SessionContext
+from .session import SessionContext, is_context_clear
 from .split_window import SplitWindow
 
 
@@ -150,11 +150,13 @@ class VeylWindow:
 
     def run(self, text):
         text = normalize_read_command(text.strip())
-        if text.lower() in {"forget that", "clear context", "forget context"}:
+        if is_context_clear(text):
             self.window_session.clear()
+            self.apps.forget()
         if NEGATION.search(text):
             self.context.clear()
             self.window_session.clear()
+            self.apps.forget()
             return "No action taken. Please clarify your request."
         for action in (
             lambda: self.context.handle(text),

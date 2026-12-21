@@ -444,3 +444,48 @@ class PdfTests(unittest.TestCase):
         backups = list(self.source.parent.glob("veyl-backup-*-"+self.source.name))
         self.assertEqual(len(backups), 1)
         self.assertEqual(backups[0].read_bytes(), original)
+
+    def test_pdf_source_changed_during_approval(self):
+        def change(*args, **kwargs):
+            self.make_pdf(widths=(500, 600))
+            return True
+        self.confirm.side_effect = change
+        result = self.command("remove page 1 from report.pdf")
+        self.assertIn("Source changed", result)
+        self.assertEqual(self.pages("report.pdf"), [(500, 0), (600, 0)])
+        self.assertFalse((self.root / "report_removed.pdf").exists())
+
+    def test_pdf_changed_during_save_choice(self):
+        def choose(_):
+            self.make_pdf(widths=(500, 600))
+            return "replace"
+        approval = Mock(return_value="replace_pdf")
+        result = run_pdf_command("remove page 1 from report.pdf", self.context.execute,
+                                 self.context, self.policy, self.root,
+                                 choose_save=choose, request_user=approval)
+        self.assertIn("changed", result)
+        approval.assert_not_called()
+        self.assertEqual(self.pages("report.pdf"), [(500, 0), (600, 0)])
+
+    def test_pdf_replace_frontend_confirmation_and_context(self):
+        self.context.remember(self.source)
+        approve = Mock(return_value="replace_pdf")
+        result = run_pdf_command("remove page 2 from report.pdf", self.context.execute,
+                                 self.context, self.policy, self.root,
+                                 choose_save=lambda _: "replace", request_user=approve)
+        self.assertIn("Replaced:", result)
+        approve.assert_called_once()
+        self.assertEqual(approve.call_args.args[0].action, "replace_pdf")
+        self.assertEqual(self.context.resolve(), self.source)
+        self.assertEqual(self.context.handle("where is the output"), str(self.source))
+        self.assertEqual(self.command("how many pages?"), "3 page(s).")
+        self.assertEqual(len(list(self.root.glob("veyl-backup-*"))), 1)
+
+    def test_blank_pdf_refuses_revoked_destination_before_publish(self):
+        from veyl.pdf_tools import pdf_create
+        target = self.root / "blank.pdf"
+        blocked = self.policy.changed(target, "blocked")
+        with patch("veyl.pdf_tools.AccessPolicy.load", side_effect=[self.policy, blocked]):
+            with self.assertRaisesRegex(ValueError, "blocks"):
+                pdf_create(str(target))
+        self.assertFalse(target.exists())

@@ -121,7 +121,7 @@ Selections are in-memory and all-or-nothing (maximum 100 files), with fresh perm
 
 ## Shared frontend execution foundation (internal)
 
-The terminal and graphical workspaces use `executor.execute_tool_call`. Trusted UI code may provide a `request_user` callback receiving an immutable `ConfirmationRequest` (action, risk tier, canonical plan, warning and prompt). It must return actual user-entered approval text or None when cancelled. The backend still enforces approval tokens, rejects blocked tools, validates arguments, rechecks permissions after approval, and records outcomes. Registered tool calls are serialized per process using a non-blocking lock; overlapping calls are refused. This does not serialize direct recovery/permission/undo commands, other processes or session state, and does not replace the future shared editor controller.
+The terminal and graphical workspaces use `executor.execute_tool_call`. Trusted UI code may provide a `request_user` callback receiving an immutable `ConfirmationRequest` (action, risk tier, canonical plan, warning and prompt). It must return actual user-entered approval text or None when cancelled. The backend still enforces approval tokens, rejects blocked tools, validates arguments, rechecks permissions and existing mutation-source identity after approval, and records outcomes. The identity check uses file metadata, not a content hash or lock. Registered tool calls are serialized per process using a non-blocking lock; overlapping calls are refused. This does not serialize direct recovery/permission/undo commands, other processes or session state, and does not replace the future shared editor controller.
 
 ## Basic PDF commands
 
@@ -132,7 +132,7 @@ Use a disposable, unencrypted PDF in the approved workspace:
 - `remove page 3 from report.pdf`
 - `extract pages 1 to 4 from report.pdf save as extract.pdf`
 
-Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits require approval and save a new copy by default. Explicit PDF replacement requires separate destructive confirmation and a verified sibling backup. Successful exports become the active file reference (`it`).
+Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits require approval and save a new copy by default. Explicit PDF replacement requires separate destructive confirmation and a verified sibling backup. Successful exports and verified replacements become the active file reference (`it`). A source that changes while choosing how to save or during confirmation is refused.
 
 The first pypdf engine limits files to 100 MiB and 10000 pages, not resource isolation. Encrypted PDFs and PDFs with AcroForm or Perms entries are refused for editing. Page-level exports may lose document-level metadata, bookmarks, attachments and signatures. Validation checks page count, dimensions and rotation, not rendering fidelity. No general editing undo journal or arbitrary PDF-language inference. Use trusted disposable PDFs.
 
@@ -196,13 +196,24 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 
 ## Verification
 
-Phase 3.9 baseline: [49326727058](https://github.com/Adiya-07/VEYL/actions/runs/49326727058), Windows 268 passed; Ubuntu 266 passed and 2 skipped. Phase 3.10 integration changes require a fresh regression run.
+Phase 3.10 was merged in [PR #15](https://github.com/Adiya-07/VEYL/pull/15). The final [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/49327946777) passed on Windows and Ubuntu. Subsequent refinement changes require a fresh regression run.
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
 Phase 2 release-candidate regression run [48956955568](https://github.com/Adiya-07/VEYL/actions/runs/48956955568): Windows 208 passed; Linux 206 passed and 2 skipped. Tests include real local FFmpeg operations, ZIP extraction checks and mocked model/application interactions. Live Windows GUI and local Qwen inference for the new Phase 2 features still require manual smoke testing. These results do not establish complete security or universal model accuracy.
+
+## Manual smoke test before Phase 4
+
+Run this on Windows with Ollama running and a dedicated disposable workspace. Use the CLI and repeat supported actions in the GUI (`python -m veyl.window`).
+
+- Files: create a new file, rename it, undo the rename, delete and restore the file from recovery. Decline a write and verify no change. Check that a blocked test folder cannot be modified.
+- Documents: create a blank multi-page PDF, count its pages, remove a page into a new copy and verify the original is unchanged. On a disposable copy, select replacement and verify the sibling backup and the new page count. Try an image conversion and a small ZIP create/extract.
+- Desktop: launch Notepad, list running windows, remember its window and try minimize/restore. Decline a window action. Use `clear context!` and verify that `close that app` and `focus that window` require a fresh reference. Close Notepad by name and respond to any save prompt.
+- Model: try informal requests for these same operations with the local model. Verify the displayed target and approval prompt before accepting. Record failures or timing concerns rather than assuming CI proves interactive behavior.
+
+These are manual checks, not reported as passed by the automated suite.
 
 ## Known limitations
 

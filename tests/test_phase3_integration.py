@@ -67,8 +67,9 @@ class Phase3IntegrationTests(unittest.TestCase):
         gui.confirm.assert_called_once()
         self.backend.apply.assert_called_once_with("minimize", self.target)
         gui.context.handle.return_value = "Context cleared."
-        gui.run("clear context")
+        gui.run("Clear  context!")
         self.assertIsNone(self.session.target)
+        gui.apps.forget.assert_called_once()
         gui.apps.open.assert_not_called()
 
     def test_cli_command_path(self):
@@ -77,10 +78,11 @@ class Phase3IntegrationTests(unittest.TestCase):
         ctx.handle.return_value = None
         policy = Mock()
         policy.visible.return_value = False
-        answers = ["remember window Editor", "minimize that window", "y", "clear context", "quit"]
+        answers = ["remember window Editor", "minimize that window", "y", "clear context!", "quit"]
         with patch.object(main, "cleanup_expired"), \
              patch.object(main.AccessPolicy, "load", return_value=policy), \
              patch.object(main, "OllamaPlanner"), \
+             patch.object(main, "AppController") as apps, \
              patch.object(main, "SessionContext", return_value=ctx), \
              patch.object(main, "WindowSession", return_value=self.session), \
              patch.object(main, "handle_permission", return_value=False), \
@@ -88,7 +90,8 @@ class Phase3IntegrationTests(unittest.TestCase):
              patch.object(main, "handle_undo", return_value=False), \
              patch("builtins.input", side_effect=answers), \
              patch("builtins.print"):
-            ctx.handle.side_effect = lambda command: "Context cleared." if command == "clear context" else None
+            ctx.handle.side_effect = lambda command: "Context cleared." if command == "clear context!" else None
             main.main()
         self.backend.apply.assert_called_once_with("minimize", self.target)
         self.assertIsNone(self.session.target)
+        apps.return_value.forget.assert_called_once()

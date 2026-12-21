@@ -11,7 +11,7 @@ from threading import Lock
 
 from .tools import TOOL_REGISTRY
 from .undo import capture_before, record_success
-from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path
+from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path, file_identity
 from .state import STATE_DIR
 from .validation import ArgumentValidationError, validate_arguments
 from .permissions import confirm, PermissionDenied, RiskTier, describe_plan
@@ -62,14 +62,20 @@ def _execute_tool_call(name, args, request_user):
         })
         return {"error": f"Invalid arguments for {name}: {e}"}
 
+    tier = entry["tier"]
+    source = None
+    identity = None
     try:
         args = prepare_paths(name, args, AccessPolicy.load())
+        if tier in {RiskTier.REVERSIBLE_WRITE, RiskTier.DESTRUCTIVE}:
+            source = args.get("source") or (args["path"] if name == "delete_file" else None)
+            if source is not None:
+                identity = file_identity(source)
     except (PathDenied, OSError) as e:
         _log({"timestamp": datetime.now().isoformat(), "action": name,
               "status": "blocked_path", "reason": str(e)})
         return {"error": f"Path blocked: {e}"}
 
-    tier = entry["tier"]
     plan_desc = describe_plan(name, args)
 
     try:
@@ -106,6 +112,8 @@ def _execute_tool_call(name, args, request_user):
     try:
         # Recheck after waiting for user confirmation.
         args = prepare_paths(name, args, AccessPolicy.load())
+        if source is not None and file_identity(source) != identity:
+            raise PathDenied("Source changed after approval; select it again.")
         snapshot = capture_before(name, args)
         result = entry["fn"](**args)
         undo_id = None

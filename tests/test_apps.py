@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 
 from veyl.apps import AppController
 from veyl.app_commands import run_app_command
+from veyl.path_policy import PathDenied
 
 
 class AppTests(unittest.TestCase):
@@ -67,3 +68,28 @@ class AppTests(unittest.TestCase):
         self.assertIn("refused", result)
         self.close.assert_not_called()
         self.assertIn("Specify", run_app_command("close it", self.apps, request_user=self.yes))
+
+    def test_forget_preserves_process_but_refuses_pronoun(self):
+        self.apps.open("notepad", request_user=self.yes)
+        self.apps.forget()
+        with self.assertRaisesRegex(PathDenied, "No current application"):
+            self.apps.close("that app", request_user=self.yes)
+        self.close.assert_not_called()
+        self.assertIs(self.apps.processes["notepad"], self.process)
+        self.apps.close("notepad", request_user=self.yes)
+        self.close.assert_called_once_with(self.process)
+
+    def test_negation_clears_current_app(self):
+        self.apps.open("notepad", request_user=self.yes)
+        self.assertIsNone(run_app_command("don't close that app", self.apps))
+        self.assertIsNone(self.apps.current)
+        self.close.assert_not_called()
+
+    def test_close_refuses_replaced_process(self):
+        self.apps.open("notepad", request_user=self.yes)
+        def approve(_):
+            self.apps.processes["notepad"] = Mock()
+            return "y"
+        with self.assertRaisesRegex(PathDenied, "process changed"):
+            self.apps.close("notepad", request_user=approve)
+        self.close.assert_not_called()

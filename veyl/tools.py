@@ -57,7 +57,8 @@ def list_directory(directory: str) -> list[str]:
 
 def create_folder(path: str) -> str:
     """Create a folder (and any missing parent folders)."""
-    p = Path(path).expanduser()
+    args = prepare_paths("create_folder", {"path": path}, AccessPolicy.load())
+    p = Path(args["path"])
     p.mkdir(parents=True, exist_ok=True)
     return str(p)
 

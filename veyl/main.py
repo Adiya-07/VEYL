@@ -27,7 +27,7 @@ from .recovery import handle_recovery, cleanup_expired
 from .undo import handle_undo
 from .language import normalize_read_command, run_file_intent
 from .semantic import run_semantic, NEGATION
-from .session import SessionContext
+from .session import SessionContext, is_context_clear
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 
 
@@ -112,8 +112,9 @@ def main():
                 window_session.clear()
             continue
 
-        if user_input.lower() in {"forget that", "clear context", "forget context"}:
+        if is_context_clear(user_input):
             window_session.clear()
+            apps.forget()
         contextual = context.handle(user_input)
         if contextual is not None:
             print(contextual)
@@ -129,6 +130,7 @@ def main():
         if NEGATION.search(user_input):
             context.clear()
             window_session.clear()
+            apps.forget()
             print('No action taken. Please clarify your request.')
             continue
         try:
@@ -151,6 +153,11 @@ def main():
             context.clear()
             window_session.clear()
             print("\nAction cancelled.")
+            continue
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            context.clear()
+            window_session.clear()
+            print(f"\nRequest refused: {exc}")
             continue
         if fast_result is not None:
             print(f"\nveyl> {fast_result}")

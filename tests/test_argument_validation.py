@@ -1,9 +1,12 @@
 """Regression tests for the argument-validation gate (no real file actions)."""
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from veyl.executor import execute_tool_call
+from veyl.path_policy import AccessPolicy
 from veyl.tools import TOOL_REGISTRY
 from veyl.validation import ArgumentValidationError, validate_arguments
 
@@ -74,11 +77,18 @@ class ValidationTests(unittest.TestCase):
             self.assertEqual(log.call_args.args[0]["status"], "invalid_arguments")
 
     def test_valid_call_still_requires_permission(self):
-        with patch("veyl.executor.confirm", return_value=False) as confirm, patch("veyl.executor._log"), patch("veyl.executor.AccessPolicy.load"), patch("veyl.executor.prepare_paths", side_effect=lambda name, args, policy: args):
-            with patch.dict(TOOL_REGISTRY["delete_file"], {"fn": lambda **_: self.fail("Tool executed")}):
-                result = execute_tool_call("delete_file", {"path": "a.txt"})
-            confirm.assert_called_once()
-            self.assertIn("declined", result["error"])
+        with tempfile.TemporaryDirectory(dir=Path.home()) as tmp:
+            root = Path(tmp).resolve()
+            source = root / "a.txt"
+            source.write_text("original")
+            policy = AccessPolicy({str(root): "read_write"})
+            with patch("veyl.executor.confirm", return_value=False) as confirm, \
+                 patch("veyl.executor._log"), patch("veyl.executor.AccessPolicy.load", return_value=policy):
+                with patch.dict(TOOL_REGISTRY["delete_file"], {"fn": lambda **_: self.fail("Tool executed")}):
+                    result = execute_tool_call("delete_file", {"path": str(source)})
+                confirm.assert_called_once()
+                self.assertIn("declined", result["error"])
+                self.assertEqual(source.read_text(), "original")
 
     def test_unknown_or_invalid_tool_name(self):
         for name in ("shell", None, []):

@@ -56,6 +56,15 @@ def safe_path(value):
         raise PathDenied("Cannot safely resolve path.") from exc
 
 
+def file_identity(path):
+    """Metadata snapshot for a verified file, not a filesystem lock."""
+    info = safe_path(path).stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino:
+        raise PathDenied("Selection requires identifiable regular files.")
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+            info.st_ctime_ns, stat.S_IMODE(info.st_mode))
+
+
 def system_roots(path):
     home = Path.home()
     roots = [
