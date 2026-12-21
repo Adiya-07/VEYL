@@ -10,6 +10,7 @@ from pathlib import Path
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .executor import execute_tool_call
 from .nlu import valid_component
+from .resolver import resolve_unique, rename_target, AmbiguousFile, clarify
 
 READ_ALIASES = {
     "recyle bin": "recycle bin",
@@ -103,26 +104,24 @@ def parse_file_intent(text, policy=None, workspace=None):
         return None
     policy = AccessPolicy.load() if policy is None else policy
     workspace = DEFAULT_WORKSPACE if workspace is None else workspace
-    source = _resolve(src, policy, verb != "copy", workspace)
-    if not source.is_file():
-        raise PathDenied(f"File not found: {str(source)!r}. No action taken.")
+    source = resolve_unique(_unquote(src), policy, workspace, write=verb != "copy")
     if verb == "rename":
-        name = _unquote(dest)
-        if source.suffix and not Path(name).suffix:
-            raise PathDenied("Specify the exact new filename, including extension if intended.")
+        name = rename_target(source, _unquote(dest))
         # The common executor additionally validates the new filename.
         return "rename_file", {"source": str(source), "new_name": name}
     folder = _resolve(dest, policy, True, workspace)
     return verb + "_file", {"source": str(source), "destination_folder": str(folder)}
 
 
-def run_file_intent(text, execute=None):
+def run_file_intent(text, execute=None, context=None):
     execute = execute_tool_call if execute is None else execute
     match = _PATTERN.fullmatch(text.strip())
     if match and _unquote(match["src"]).lower() in {"all", "everything", "anything", "them"}:
         return "Bulk operations are not supported. Please specify one file."
     try:
         call = parse_file_intent(text)
+    except AmbiguousFile as exc:
+        return clarify(exc, context, lambda: run_file_intent(text, execute, context), AccessPolicy.load())
     except (PathDenied, OSError) as exc:
         return f"Path blocked or unavailable: {exc}"
     if call is None:

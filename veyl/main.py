@@ -81,6 +81,28 @@ def main():
             handle_permission(command) or handle_recovery(command) or handle_undo(command)
 
 
+    def route(text):
+        previous = getattr(context, "resume_route", None)
+        context.resume_route = lambda: route(text)
+        try:
+            for action in (
+                lambda: run_app_command(text, apps, classify=planner.classify_app, window_session=window_session),
+                lambda: run_archive_command(text, context=context),
+                lambda: run_image_command(text, context=context),
+                lambda: run_media_command(text, context=context),
+                lambda: run_conversion_command(text, context=context, classify=planner.classify_conversion),
+                lambda: run_pdf_command(text, context.execute, context=context, classify=planner.classify_pdf, choose_save=choose_pdf_save),
+                lambda: run_file_intent(text, execute=context.execute, context=context),
+                lambda: run_fast_command(text, execute=context.execute),
+                lambda: run_local_intent(text, read_command, execute=context.execute, context=context),
+            ):
+                result = action()
+                if result is not None:
+                    return result
+            return run_semantic(text, planner.classify, read_command, execute=context.execute, context=context)
+        finally:
+            context.resume_route = previous
+
     while True:
         try:
             user_input = input("\nyou> ").strip()
@@ -99,6 +121,7 @@ def main():
             print("bye.")
             break
         if user_input.lower() == "history":
+            context.file_choice = None
             print_history()
             continue
 
@@ -108,6 +131,7 @@ def main():
             continue
 
         if handle_recovery(user_input):
+            context.file_choice = None
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:
                 context.clear()
                 window_session.clear()
@@ -116,7 +140,13 @@ def main():
         if is_context_clear(user_input):
             window_session.clear()
             apps.forget()
-        contextual = context.handle(user_input)
+        try:
+            contextual = context.handle(user_input)
+        except (KeyboardInterrupt, EOFError):
+            context.clear()
+            window_session.clear()
+            print("\nAction cancelled.")
+            continue
         if contextual is not None:
             print(contextual)
             continue
@@ -135,51 +165,19 @@ def main():
             print('No action taken. Please clarify your request.')
             continue
         try:
-            fast_result = run_app_command(user_input, apps, classify=planner.classify_app, window_session=window_session)
-            if fast_result is None:
-                fast_result = run_archive_command(user_input, context=context)
-            if fast_result is None:
-                fast_result = run_image_command(user_input, context=context)
-            if fast_result is None:
-                fast_result = run_media_command(user_input, context=context)
-            if fast_result is None:
-                fast_result = run_conversion_command(user_input, context=context, classify=planner.classify_conversion)
-            if fast_result is None:
-                fast_result = run_pdf_command(user_input, context.execute, context=context, classify=planner.classify_pdf, choose_save=choose_pdf_save)
-            if fast_result is None:
-                fast_result = run_file_intent(user_input, execute=context.execute)
-            if fast_result is None:
-                fast_result = run_fast_command(user_input, execute=context.execute)
-            if fast_result is None:
-                fast_result = run_local_intent(user_input, read_command, execute=context.execute, context=context)
+            fast_result = route(user_input)
         except (KeyboardInterrupt, EOFError):
             context.clear()
             window_session.clear()
             print("\nAction cancelled.")
             continue
-        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+        except Exception as exc:
             context.clear()
             window_session.clear()
             print(f"\nRequest refused: {exc}")
             continue
-        if fast_result is not None:
-            print(f"\nveyl> {fast_result}")
-            print(f"[Python | {perf_counter() - started:.2f}s elapsed, including confirmation]")
-
-            continue
-
-        try:
-            result = run_semantic(user_input, planner.classify, read_command, execute=context.execute, context=context)
-            print(f"\nveyl> {result}")
-            print(f"[AI intent + Python | {perf_counter() - started:.2f}s elapsed, including confirmation]")
-        except (KeyboardInterrupt, EOFError):
-            context.clear()
-            window_session.clear()
-            print("\nAction cancelled.")
-        except Exception as exc:
-            context.clear()
-            window_session.clear()
-            print(f"\nIntent processing failed: {exc}. No additional action attempted.")
+        print(f"\nveyl> {fast_result}")
+        print(f"[{perf_counter() - started:.2f}s elapsed, including confirmation]")
 
 
 if __name__ == "__main__":

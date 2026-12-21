@@ -154,6 +154,9 @@ class VeylWindow:
         if is_context_clear(text):
             self.window_session.clear()
             self.apps.forget()
+        contextual = self.context.handle(text)
+        if contextual is not None:
+            return str(contextual)
         if is_negated(text):
             self.context.clear()
             self.window_session.clear()
@@ -161,8 +164,18 @@ class VeylWindow:
             return "No action taken. Please clarify your request."
         def terminal_only(command):
             raise ValueError(f"Use the VEYL terminal for {command!r}.")
+        return self.route(text, terminal_only)
+
+    def route(self, text, terminal_only):
+        previous = getattr(self.context, "resume_route", None)
+        self.context.resume_route = lambda: self.route(text, terminal_only)
+        try:
+            return self._route(text, terminal_only)
+        finally:
+            self.context.resume_route = previous
+
+    def _route(self, text, terminal_only):
         for action in (
-            lambda: self.context.handle(text),
             lambda: run_app_command(text, self.apps, request_user=self.confirm, classify=self.planner.classify_app, window_session=self.window_session),
             lambda: run_archive_command(text, context=self.context, request_user=self.confirm),
             lambda: run_image_command(text, context=self.context, request_user=self.confirm),
@@ -170,7 +183,7 @@ class VeylWindow:
             lambda: run_conversion_command(text, context=self.context, request_user=self.confirm,
                                            classify=self.classify_conversion),
             lambda: run_pdf_command(text, self.context.execute, context=self.context, request_user=self.confirm, classify=self.planner.classify_pdf),
-            lambda: run_file_intent(text, execute=self.context.execute),
+            lambda: run_file_intent(text, execute=self.context.execute, context=self.context),
             lambda: run_fast_command(text, execute=self.context.execute),
             lambda: run_local_intent(text, terminal_only, execute=self.context.execute, context=self.context),
         ):

@@ -105,7 +105,7 @@ undo
 recycle bin
 ```
 
-Informal requests are interpreted by the local model. Exact commands may run entirely in Python. The CLI reports elapsed time, which may include user confirmation and model loading.
+Grounded conversational commands run entirely in Python, even when Ollama is unavailable. Other supported formulations may use the local model; unsupported requests are clarified. The CLI reports elapsed time, which may include user confirmation and model loading.
 
 Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension; extensionless files require explicit wording such as `create a file called notes in backup`. The common executor still validates the target and requests confirmation.
 
@@ -121,9 +121,11 @@ Common conversational commands use a deterministic local parser before the gener
 | `get rid of demo.txt` | Move the file to recovery only after the destructive confirmation. |
 | `show me all PDFs` | Search the approved workspace for PDF files, ignoring extension case. |
 | `where is "my notes.txt"?` | Find an exact filename and remember it only if there is one verified match. |
-| `I need demo.txt moved to backup` | Model-assisted interpretation; the action and argument roles must match independently parsed text. |
+| `I need demo.txt moved to backup` | Local passive-request interpretation; exact action and argument roles are grounded. |
 
-Polite wrappers and extra spaces outside quotes are accepted without rewriting filename spelling. Quote filenames with spaces or words like "not" and "and". Ambiguous, conditional, negated, compound, and informational mutation requests are refused. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; this is deliberately constrained language understanding, not unrestricted natural-language execution. Model-assisted commands are still subject to the same permission and confirmation gates.
+Names of existing files do not need an extension. VEYL searches the approved workspace for exact case-insensitive names or stems, including subfolders. For example, `rename report to final` resolves `report.pdf` if it is the only match and preserves the original extension as `final.pdf`. If there is also a `report.txt`, VEYL lists the matches and waits for a reply such as `PDF`, `the txt one`, a numbered choice, or an exact path. Two PDFs with the same name still require a number or exact path. Choices expire after three minutes; cancel or a new command abandons the old selection. A selection never replaces the separate confirmation for a write or destructive operation. Typographical suggestions never execute automatically.
+
+Polite wrappers, passive requests (e.g. `I need report moved to backup`), and extra spaces outside quotes are accepted. Unquoted multiword names are accepted for common file operations when grammatical roles are clear, e.g. `rename annual report to final report`. Quote names containing delimiters, conjunctions or operation words, and quote names with spaces in specialized document/media commands. Ambiguous, conditional, negated, compound, and informational mutation requests are refused. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; multi-input PDF merges require exact paths if any input is ambiguous. Model-assisted commands use the same permission and confirmation gates.
 
 ## Multi-file session selection (Phase 2 foundation)
 

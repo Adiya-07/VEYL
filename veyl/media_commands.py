@@ -9,6 +9,7 @@ from .editing import _check_paths
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .permissions import confirm, RiskTier
 from .nlu import is_negated
+from .resolver import AmbiguousFile, clarify
 from .session import _selection_identity
 
 _SOURCE = rf"(?P<source>{SRC})"
@@ -41,7 +42,7 @@ def run_media_command(text, context=None, *, policy=None, workspace=None, reques
             continue
         fields = match.groupdict()
         token = _unquote(fields["source"])
-        if not re.fullmatch(REF, token, re.I) and Path(token).suffix.lower().lstrip(".") not in FORMATS:
+        if not re.fullmatch(REF, token, re.I) and Path(token).suffix and Path(token).suffix.lower().lstrip(".") not in FORMATS:
             return None
         try:
             policy = AccessPolicy.load() if policy is None else policy
@@ -71,6 +72,8 @@ def run_media_command(text, context=None, *, policy=None, workspace=None, reques
             if context is not None:
                 context.remember(result)
             return f"Saved: {result} ({identity[2]} to {Path(result).stat().st_size} bytes)"
+        except AmbiguousFile as exc:
+            return clarify(exc, context, lambda: run_media_command(text, context, policy=policy, workspace=workspace, request_user=request_user), policy)
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
             return f"Media request refused: {exc}"
     return None

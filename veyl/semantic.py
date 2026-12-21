@@ -1,12 +1,11 @@
 """Interpret model-proposed intents without trusting model-generated paths."""
 import re
-from difflib import SequenceMatcher
-from pathlib import Path
 
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .executor import execute_tool_call
 from .language import _ABSOLUTE, _resolve
 from .nlu import is_negated, parse_intent, strict_json, valid_component
+from .resolver import resolve_unique, rename_target, AmbiguousFile, clarify
 
 READ_COMMANDS = {"recycle_bin": "recycle bin", "undo_history": "undo list",
                  "permissions": "permissions", "history": "history"}
@@ -55,38 +54,8 @@ def decode_intent(raw, text):
     return data
 
 
-def _suggest(reference, policy, workspace, write):
-    """Suggest visible direct children only; never automatically select one."""
-    base = policy.check(workspace)
-    if not base.is_dir():
-        return []
-    matches = []
-    for index, child in enumerate(base.iterdir()):
-        if index >= 1000:
-            break
-        try:
-            path = policy.check(child, write=write)
-            if not path.is_file():
-                continue
-        except (PathDenied, OSError):
-            continue
-        score = max(SequenceMatcher(None, reference.casefold(), path.name.casefold()).ratio(),
-                    SequenceMatcher(None, reference.casefold(), path.stem.casefold()).ratio())
-        if score >= 0.65:
-            matches.append((score, path.name))
-    return [name for _, name in sorted(matches, key=lambda item: (-item[0], item[1]))[:5]]
-
-
 def resolve_file(reference, policy, workspace, write):
-    source = _resolve(reference, policy, write, workspace)
-    if source.is_file():
-        return source
-    if not _ABSOLUTE.match(reference):
-        options = _suggest(reference, policy, workspace, write)
-        if options:
-            raise PathDenied("Which file did you mean? Repeat the request with an exact filename: "
-                             + ", ".join(repr(name) for name in options))
-    raise PathDenied(f"File not found: {reference!r}. No action taken.")
+    return resolve_unique(reference, policy, workspace, write)
 
 
 def prepare_intent(data, policy, workspace, context=None):
@@ -101,10 +70,7 @@ def prepare_intent(data, policy, workspace, context=None):
         if intent == "delete":
             return "delete_file", {"path": str(source)}
         if intent == "rename":
-            # Never silently append an extension or rewrite a proposed name.
-            if source.suffix and not Path(dest).suffix:
-                raise PathDenied(f"Specify the exact new filename, including extension if intended (e.g. {dest + source.suffix!r}).")
-            return "rename_file", {"source": str(source), "new_name": dest}
+            return "rename_file", {"source": str(source), "new_name": rename_target(source, dest)}
         folder = _resolve(dest, policy, True, workspace)
         return intent + "_file", {"source": str(source), "destination_folder": str(folder)}
     if intent in {"create_file", "create_folder"}:
@@ -134,38 +100,10 @@ def _run_intent(data, read_command, policy, workspace, execute, context):
             return context.location()
         if context is not None:
             context.clear()
-        # Do not retain an unrelated active file after an ambiguous search.
-        if _ABSOLUTE.match(target):
-            path = resolve_file(target, policy, workspace, False)
-            if context is not None:
-                context.remember(path)
-            return f"Current file: {path}"
-        if not valid_component(target):
-            raise PathDenied("Specify an exact filename.")
-        base = policy.check(workspace)
-        matches = []
-        pending = [base]
-        inspected = 0
-        while pending:
-            folder = pending.pop()
-            for child in folder.iterdir():
-                inspected += 1
-                if inspected > 5000:
-                    raise PathDenied("Search limit reached; specify a folder.")
-                try:
-                    path = policy.check(child)
-                    if path.is_dir():
-                        pending.append(path)
-                    elif path.is_file() and path.name.casefold() == target.casefold():
-                        matches.append(path)
-                except (OSError, PathDenied):
-                    continue
-        matches.sort(key=lambda path: str(path).casefold())
-        if len(matches) == 1 and context is not None:
-            context.remember(matches[0])
-        if len(matches) > 1:
-            return "Multiple matches. Specify the exact path:\n" + "\n".join(map(str, matches))
-        return str(matches[0]) if matches else "No accessible matching file."
+        path = resolve_file(target, policy, workspace, False)
+        if context is not None:
+            context.remember(path)
+        return str(path)
     call = prepare_intent(data, policy, workspace, context)
     result = execute(*call)
     return str(result.get("error", result.get("result")))
@@ -174,11 +112,14 @@ def _run_intent(data, read_command, policy, workspace, execute, context):
 def run_local_intent(text, read_command, policy=None, workspace=None,
                      execute=execute_tool_call, context=None):
     """Fast conversational route; only complete, independently parsed commands."""
-    data = parse_intent(text)
+    data = parse_intent(text, extended=True)
     if data is None:
         return None
     try:
         return _run_intent(data, read_command, policy, workspace, execute, context)
+    except AmbiguousFile as exc:
+        return clarify(exc, context, lambda: _run_intent(data, read_command, policy, workspace, execute, context),
+                       policy if policy is not None else AccessPolicy.load())
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         if context is not None and data["intent"] in MUTATIONS:
             context.clear()
@@ -198,6 +139,9 @@ def run_semantic(text, classify, read_command, policy=None, workspace=None, exec
         if data["intent"] == "clarify" and context is not None and candidate["intent"] in MUTATIONS:
             context.clear()
         return _run_intent(data, read_command, policy, workspace, execute, context)
+    except AmbiguousFile as exc:
+        return clarify(exc, context, lambda: _run_intent(data, read_command, policy, workspace, execute, context),
+                       policy if policy is not None else AccessPolicy.load())
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         if context is not None and candidate is not None and candidate["intent"] in MUTATIONS:
             context.clear()

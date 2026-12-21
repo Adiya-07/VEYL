@@ -1,10 +1,10 @@
 """Recognize explicit PDF commands without involving the model."""
 import re
-from .resolver import discover
+from .resolver import resolve_unique, clarify, AmbiguousFile
 from .session import _selection_identity
 from pathlib import Path
 from .language import _TOKEN, _ABSOLUTE, _unquote
-from .nlu import is_negated, parse_pdf_intent, strict_json
+from .nlu import is_negated, parse_pdf_intent, strict_json, request_body, is_request_question
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 
 _PREFIX = r"(?:(?:yo|hey|bro|please)[, ]+)*"
@@ -12,7 +12,7 @@ _SRC = r"(?P<source>" + _TOKEN + r")"
 _SAVE = r"(?: save as (?P<destination>" + _TOKEN + r"))?"
 _NUM = r"[0-9]{1,7}"
 _PATTERNS = [
-    (re.compile(r"find (?P<source>" + _TOKEN + r")", re.I), "find_exact"),
+    (re.compile(_PREFIX + r"find (?P<source>" + _TOKEN + r")", re.I), "find_exact"),
     (re.compile(r"(?:add|insert) (?P<pages>a|" + _NUM + r") blank pages?(?: (?:to|in) (?!the beginning|the end)" + _SRC + r")?(?: (?:to the |at the )?(?P<place>beginning|end)| after page (?P<after>" + _NUM + r"))?", re.I), "pdf_insert"),
     (re.compile(r"rotate page (?P<page>" + _NUM + r") by (?P<angle>" + _NUM + r") degrees?", re.I), "pdf_rotate"),
     (re.compile(r"how many pages", re.I), "pdf_page_count"),
@@ -35,46 +35,42 @@ def _path(token, policy, workspace, write=False):
 
 def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None, choose_save=None, request_user=None):
     text = text.strip()
+    if context is not None and context.file_choice is not None:
+        reply = context.handle_file_choice(text)
+        if reply is not None:
+            return reply
     if is_negated(text):
-        if text.lower() == "cancel" and context is not None and context.pending:
-            context.pending = None
-            return "Selection cancelled."
-        if context is not None:
-            context.pending = None
         return None
     workspace = DEFAULT_WORKSPACE if workspace is None else workspace
     policy = AccessPolicy.load() if policy is None else policy
-    selected = None
-    if context and context.pending:
-        pending, choices = context.pending
-        context.pending = None
-        if text.isdecimal() and len(text) < 8:
-            index = int(text) - 1
-            if not 0 <= index < len(choices):
-                context.pending = pending, choices
-                return "Choose a listed number."
-            selected, identity = choices[index]
-            try:
-                if _selection_identity(policy.check(selected)) != identity:
-                    return "The selected file changed. Search again."
-            except (OSError, ValueError):
-                return "The selected file is unavailable. Search again."
-            text = pending
-        elif text.lower() == "cancel":
-            return "Selection cancelled."
+    original = text
+    normalized = request_body(text)
+    normalized = re.sub(r"^tell me (?=how many pages\b|what is the page count\b)", "", normalized, flags=re.I)
+    # An interrogative mutation must be phrased as a direct request, not
+    # a bare question. Read-only page count questions are still accepted.
+    if not original.endswith("?") or is_request_question(original) or re.match(r"how many pages\b|what is the page count\b", normalized, re.I):
+        text = normalized
     from .pdf_advanced import run_advanced_pdf
 
     def advanced_destination(token, source, suffix):
         return (_path(token, policy, workspace, write=True) if token else
                 policy.check(source.with_name(f"{source.stem}_{suffix}.pdf"), write=True))
 
-    advanced = run_advanced_pdf(text, context, policy, workspace, advanced_destination, request_user)
+    try:
+        advanced = run_advanced_pdf(text, context, policy, workspace, advanced_destination, request_user)
+    except AmbiguousFile as exc:
+        return clarify(exc, context, lambda: run_pdf_command(original, execute, context, policy, workspace, classify, choose_save, request_user), policy)
     if advanced is not None:
         return advanced
     creation = re.fullmatch(r"create (?:a (?:blank )?pdf (?:called|named) )?(?P<target>" + _TOKEN + r")(?: with (?P<pages>" + _NUM + r") blank pages?)?", text, re.I)
-    if creation and _unquote(creation["target"]).lower().endswith(".pdf"):
+    if creation and (_unquote(creation["target"]).lower().endswith(".pdf") or re.match(r"create a (?:blank )?pdf (?:called|named) ", text, re.I)):
         try:
-            path = _path(creation["target"], policy, workspace, write=True)
+            target = _unquote(creation["target"])
+            if not Path(target).suffix:
+                target += ".pdf"
+            if Path(target).suffix.lower() != ".pdf":
+                raise PathDenied("PDF output must use the .pdf extension.")
+            path = _path(target, policy, workspace, write=True)
             result = execute("pdf_create", {"path": str(path), "pages": int(creation["pages"] or 1)})
             return result.get("error") or f"Saved: {result['result']}"
         except (ValueError, OSError) as exc:
@@ -89,24 +85,14 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
             workspace = DEFAULT_WORKSPACE if workspace is None else workspace
             parts = match.groupdict()
             token = parts.get("source") or "it"
-            if name == "find_exact" and ("*" in token or "?" in token or "." not in token):
+            if name == "find_exact" and ("*" in token or "?" in token):
                 continue
             if token.lower() == "it":
                 if context is None:
                     raise PathDenied("Specify a PDF filename.")
                 source = context.resolve()
             else:
-                if selected is None:
-                    matches, suggestions = discover(_unquote(token), policy, workspace)
-                    if not matches:
-                        return "No exact match. " + ("Similar files: " + ", ".join(map(str, suggestions)) if suggestions else "Specify another filename.")
-                    if len(matches) > 1:
-                        if context:
-                            context.pending = text, [(p, _selection_identity(p)) for p in matches]
-                        return "Which file?\n" + "\n".join(f"{i}. {p.relative_to(workspace)}" for i, p in enumerate(matches, 1))
-                    source = matches[0]
-                else:
-                    source = selected
+                source = resolve_unique(_unquote(token), policy, workspace)
             if name == "find_exact":
                 if context:
                     context.remember(source)
@@ -158,14 +144,16 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
             if name == "pdf_page_count":
                 return f"{result['result']} page(s)."
             return f"Saved: {result['result']} (original preserved)."
+        except AmbiguousFile as exc:
+            return clarify(exc, context, lambda: run_pdf_command(original, execute, context, policy, workspace, classify, choose_save, request_user), policy)
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
             return f"PDF request refused: {exc}"
     if classify and re.search(r"\b(?:pages?|sideways)\b(?!\.)|\bhow long\b.*\bpdf\b", text, re.I):
         try:
-            expected = parse_pdf_intent(text)
+            expected = parse_pdf_intent(original)
             if expected is None:
                 return "Please clarify the PDF operation, target and page numbers."
-            data = strict_json(classify(text))
+            data = strict_json(classify(original))
             # Python independently parses the actual page numbers, direction,
             # operation and target. Do not trust a plausible-looking proposal.
             if (not isinstance(data, dict) or data != expected

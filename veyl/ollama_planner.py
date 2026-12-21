@@ -21,7 +21,6 @@ Setup:
 import os
 import platform
 from pathlib import Path
-import ollama
 
 from .tools import ollama_tool_schemas
 from .semantic import PROMPT
@@ -45,6 +44,15 @@ terminal commands. Never claim a permission change succeeded yourself.
 After tools have been run and you have their results, give the user a short, \
 plain-language summary of what happened.
 """
+
+
+def _chat(**kwargs):
+    """Import the optional model client only when a request actually needs it."""
+    try:
+        import ollama
+    except ImportError as exc:
+        raise RuntimeError("Ollama client unavailable. Install requirements or use an explicit local command.") from exc
+    return ollama.chat(**kwargs)
 
 
 class OllamaPlanner:
@@ -88,7 +96,7 @@ class OllamaPlanner:
         return self._classify(text, PROMPT)
 
     def _classify(self, text, prompt):
-        response = ollama.chat(model=self.model,
+        response = _chat(model=self.model,
                                messages=[{"role": "system", "content": prompt},
                                          {"role": "user", "content": text}],
                                format="json", options={"temperature": 0, "num_ctx": 2048, "num_predict": 200},
@@ -104,7 +112,7 @@ class OllamaPlanner:
         else:
             os_context += " Use native absolute paths or ~/ paths."
         full_messages = [{"role": "system", "content": SYSTEM_PROMPT + os_context}] + messages
-        response = ollama.chat(
+        response = _chat(
             model=self.model,
             messages=full_messages,
             tools=self.tools,

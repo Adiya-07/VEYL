@@ -1,5 +1,6 @@
 """Bounded, in-memory context derived only from verified executor outcomes."""
 import re
+from time import monotonic
 from pathlib import Path
 
 from .executor import execute_tool_call
@@ -27,13 +28,70 @@ class SessionContext:
         self.clear()
 
     def clear(self):
-        self.pending = None
+        self.file_choice = None
         self.document_properties = {}
         self.path = None
         self.fingerprint = None
         self.undo_id = None
         self.selection = ()
         self.selection_notice = "No active file selection. Search for files first."
+
+    def offer_file_choice(self, exc, resume, policy):
+        """Store a bounded, verified choice; the reply is not itself consent."""
+        self.clear()
+        if len(exc.candidates) > 30:
+            return "Too many matching files. Specify a narrower path."
+        entries = tuple((path, _selection_identity(policy.check(path))) for path in exc.candidates)
+        self.file_choice = (exc.reference, entries, getattr(self, "resume_route", None) or resume,
+                            policy, monotonic() + 180)
+        return str(exc) + "\nChoose a number, extension (e.g. PDF), exact filename/path, or cancel."
+
+    def handle_file_choice(self, text):
+        if self.file_choice is None:
+            return None
+        reference, entries, resume, policy, expires = self.file_choice
+        value = text.strip().strip('"').strip("'").casefold()
+        if value in {"cancel", "never mind", "nevermind", "stop", "no", "not that one"}:
+            self.file_choice = None
+            return "Selection cancelled."
+        if value in {"undo", "history", "permissions", "exit", "quit"}:
+            self.file_choice = None
+            return None
+        if monotonic() > expires:
+            self.file_choice = None
+            return "File selection expired. Repeat the original request."
+        if re.fullmatch(r"[0-9]{1,8}", value):
+            index = int(value) - 1
+            matches = [entries[index]] if 0 <= index < len(entries) else []
+        else:
+            extension = re.sub(r"^(?:the |use |choose )+", "", value)
+            extension = re.sub(r" (?:one|file|please)$", "", extension).lstrip(".")
+            matches = [(path, identity) for path, identity in entries
+                       if value in {path.name.casefold(), str(path).casefold()} or
+                       (path.suffix and extension == path.suffix[1:].casefold())]
+            if not matches and len(value.split()) > 1 and not re.fullmatch(r"(?:the |use |choose )?\.?[a-z0-9]{1,12}(?: one| file| please)?", value):
+                self.file_choice = None
+                return None
+        if len(matches) != 1:
+            return "Choose one listed number, extension or exact path; or cancel.\n" + "\n".join(
+                f"{i}. {path}" for i, (path, _) in enumerate(entries, 1))
+        self.file_choice = None
+        path, identity = matches[0]
+        try:
+            # Check the policy and identity again before resuming.
+            if _selection_identity(policy.check(path)) != identity:
+                raise PathDenied("The selected file changed.")
+        except (OSError, ValueError):
+            return "The selected file changed or is unavailable. Repeat the original request."
+        from .resolver import selected_file
+        token = selected_file.set((reference, path, identity))
+        try:
+            result = resume()
+            return result if result is not None else "That file type is not supported for this operation."
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            return f"Request refused: {exc}"
+        finally:
+            selected_file.reset(token)
 
     def _remember_search(self, result):
         """Store all verified results or none; never silently select a subset."""
@@ -188,6 +246,9 @@ class SessionContext:
             self.recent_files.clear()
             self.current_output = None
             return "Session context cleared."
+        choice = self.handle_file_choice(text)
+        if choice is not None:
+            return choice
         if command in {"recent files", "where is the output"}:
             items = self.recent_files if command == "recent files" else [self.current_output]
             verified = []
