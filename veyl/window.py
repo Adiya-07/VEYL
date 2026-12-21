@@ -20,7 +20,8 @@ from .pdf_commands import run_pdf_command
 from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input
 from .permissions import RiskTier
-from .semantic import NEGATION, run_semantic
+from .semantic import run_semantic, run_local_intent
+from .nlu import is_negated
 from .session import SessionContext, is_context_clear
 from .split_window import SplitWindow
 
@@ -153,11 +154,13 @@ class VeylWindow:
         if is_context_clear(text):
             self.window_session.clear()
             self.apps.forget()
-        if NEGATION.search(text):
+        if is_negated(text):
             self.context.clear()
             self.window_session.clear()
             self.apps.forget()
             return "No action taken. Please clarify your request."
+        def terminal_only(command):
+            raise ValueError(f"Use the VEYL terminal for {command!r}.")
         for action in (
             lambda: self.context.handle(text),
             lambda: run_app_command(text, self.apps, request_user=self.confirm, classify=self.planner.classify_app, window_session=self.window_session),
@@ -169,12 +172,11 @@ class VeylWindow:
             lambda: run_pdf_command(text, self.context.execute, context=self.context, request_user=self.confirm, classify=self.planner.classify_pdf),
             lambda: run_file_intent(text, execute=self.context.execute),
             lambda: run_fast_command(text, execute=self.context.execute),
+            lambda: run_local_intent(text, terminal_only, execute=self.context.execute, context=self.context),
         ):
             result = action()
             if result is not None:
                 return str(result)
-        def terminal_only(command):
-            raise ValueError(f"Use the VEYL terminal for {command!r}.")
         return run_semantic(text, self.planner.classify, terminal_only,
                             execute=self.context.execute, context=self.context)
 

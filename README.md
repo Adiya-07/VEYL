@@ -109,6 +109,22 @@ Informal requests are interpreted by the local model. Exact commands may run ent
 
 Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension; extensionless files require explicit wording such as `create a file called notes in backup`. The common executor still validates the target and requests confirmation.
 
+## Conversational command understanding
+
+Common conversational commands use a deterministic local parser before the general model fallback:
+
+| Request | Behavior |
+| --- | --- |
+| `yo change demo.txt name to study.txt pls` | Rename the exact file (with confirmation). |
+| `could you put that file into backup real quick` | Move the verified current file (with confirmation). |
+| `bro make a copy of demo.txt in backup` | Copy the exact file (with confirmation). |
+| `get rid of demo.txt` | Move the file to recovery only after the destructive confirmation. |
+| `show me all PDFs` | Search the approved workspace for PDF files, ignoring extension case. |
+| `where is "my notes.txt"?` | Find an exact filename and remember it only if there is one verified match. |
+| `I need demo.txt moved to backup` | Model-assisted interpretation; the action and argument roles must match independently parsed text. |
+
+Polite wrappers and extra spaces outside quotes are accepted without rewriting filename spelling. Quote filenames with spaces or words like "not" and "and". Ambiguous, conditional, negated, compound, and informational mutation requests are refused. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; this is deliberately constrained language understanding, not unrestricted natural-language execution. Model-assisted commands are still subject to the same permission and confirmation gates.
+
 ## Multi-file session selection (Phase 2 foundation)
 
 Use `find all .pdf files` (including the dot before the extension) to search the configured workspace recursively, or use the existing explicit-path search. Then use `show those files` and `how many files` to inspect the selection. A search replaces the previous active reference and implicit undo pointer, but does not delete persistent undo records. A single search match may be referred to as "it"; multiple matches require an explicit filename for single-file operations. Directory listing preserves the selection; a subsequent write attempt or `forget that` clears it.

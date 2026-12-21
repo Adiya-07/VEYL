@@ -1,10 +1,10 @@
 """Recognize explicit PDF commands without involving the model."""
-import json
 import re
 from .resolver import discover
 from .session import _selection_identity
 from pathlib import Path
 from .language import _TOKEN, _ABSOLUTE, _unquote
+from .nlu import is_negated, parse_pdf_intent, strict_json
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 
 _PREFIX = r"(?:(?:yo|hey|bro|please)[, ]+)*"
@@ -35,6 +35,13 @@ def _path(token, policy, workspace, write=False):
 
 def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None, choose_save=None, request_user=None):
     text = text.strip()
+    if is_negated(text):
+        if text.lower() == "cancel" and context is not None and context.pending:
+            context.pending = None
+            return "Selection cancelled."
+        if context is not None:
+            context.pending = None
+        return None
     workspace = DEFAULT_WORKSPACE if workspace is None else workspace
     policy = AccessPolicy.load() if policy is None else policy
     selected = None
@@ -155,31 +162,23 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
             return f"PDF request refused: {exc}"
     if classify and re.search(r"\b(?:pages?|sideways)\b(?!\.)|\bhow long\b.*\bpdf\b", text, re.I):
         try:
-            data = json.loads(classify(text))
+            expected = parse_pdf_intent(text)
+            if expected is None:
+                return "Please clarify the PDF operation, target and page numbers."
+            data = strict_json(classify(text))
+            # Python independently parses the actual page numbers, direction,
+            # operation and target. Do not trust a plausible-looking proposal.
+            if (not isinstance(data, dict) or data != expected
+                    or any(type(data[key]) is not int for key in ("page", "angle", "start", "end") if key in data)):
+                raise ValueError("Model PDF intent does not match the request.")
             patterns = {"pdf_rotate": "rotate page {page} of {target} by {angle} degrees",
                         "pdf_remove": "remove page {page} from {target}",
                         "pdf_extract": "extract pages {start} to {end} from {target}",
                         "pdf_page_count": "how many pages are in {target}"}
-            template = patterns[data["intent"]]
-            required = {key for key in ("page", "angle", "start", "end") if "{" + key + "}" in template}
-            if set(data) - {"intent", "target"} != required:
-                raise ValueError("Unexpected PDF arguments.")
-            target = data.get("target") or "it"
-            if target == "it" and re.search(r"\S+\.pdf\b", text, re.I):
-                raise ValueError("Specify the PDF named in the request.")
-            if target != "it":
-                # Match a complete filename token, including quoted paths with spaces.
-                tokens = [_unquote(item.group()).casefold()
-                          for item in re.finditer(_TOKEN, text.rstrip("?!"))]
-                if target.casefold() not in tokens or '"' in target:
-                    raise ValueError("Specify the exact PDF filename.")
-            if data["intent"] == "pdf_rotate" and not re.search(r"clockwise|counterclockwise|degrees?|left|right", text, re.I):
-                return "Which direction should I rotate the page?"
-            for key in ("page", "angle", "start", "end"):
-                if "{" + key + "}" in template and type(data.get(key)) is not int:
-                    raise ValueError()
+            target = data["target"]
             data["target"] = "it" if target == "it" else '"' + target + '"'
-            return run_pdf_command(template.format(**data), execute, context, policy, workspace, choose_save=choose_save, request_user=request_user)
+            return run_pdf_command(patterns[data["intent"]].format(**data), execute, context,
+                                   policy, workspace, choose_save=choose_save, request_user=request_user)
         except Exception:
             return "Please clarify the PDF operation, target and page numbers."
     # Refuse unsupported page edits instead of letting the filesystem model

@@ -1,5 +1,4 @@
 """Narrow contextual commands for approved Windows applications."""
-import json
 import re
 
 from .apps import APPS, ALIASES
@@ -12,7 +11,7 @@ from .display_context import display_inventory
 from .desktop_context import desktop_context
 from .app_registry import register_app, revoke_app, list_registered_apps, registered_names
 from .conversion_commands import PREFIX, TAIL
-from .semantic import NEGATION
+from .nlu import is_negated, request_body, strict_json
 
 _NAMES = "|".join(re.escape(name) for name in sorted((*APPS, *ALIASES), key=len, reverse=True))
 _APP = rf"(?:{_NAMES}|it|that app|this app)"
@@ -50,14 +49,17 @@ _MULTI = re.compile(r"\b(?:and|then|or|also|all|every|how|why|kill|force|termina
 def _model_command(text, classify, app_pattern=_APP):
     if classify is None or _MULTI.search(text):
         return None
-    opening, closing = bool(_OPEN.search(text)), bool(_CLOSE.search(text))
+    body = request_body(text)
+    opening, closing = bool(_OPEN.match(body)), bool(_CLOSE.match(body))
+    if (opening and _CLOSE.search(body)) or (closing and _OPEN.search(body)):
+        return None
     if opening == closing:
         return None
     matches = list(re.finditer(r"(?<![\w./\\-])" + app_pattern + r"(?![\w./\\-])", text, re.I))
     names = [m.group() for m in matches if m.group().lower() != "it"]
     if len(names) != 1:
         return None
-    data = json.loads(classify(text))
+    data = strict_json(classify(text))
     expected = "open" if opening else "close"
     if (not isinstance(data, dict) or set(data) != {"intent", "application"}
             or data["intent"] != expected or type(data["application"]) is not str
@@ -68,7 +70,7 @@ def _model_command(text, classify, app_pattern=_APP):
 
 def run_app_command(text, controller, *, request_user=None, classify=None, window_session=None):
     text = text.strip()
-    if NEGATION.search(text):
+    if is_negated(text):
         controller.forget()
         if window_session is not None:
             window_session.clear()
@@ -146,7 +148,7 @@ def run_app_command(text, controller, *, request_user=None, classify=None, windo
     match = _COMMAND.fullmatch(text)
     try:
         app_pattern = _APP
-        if not match and (_OPEN.search(text) or _CLOSE.search(text)):
+        if not match and (_OPEN.match(request_body(text)) or _CLOSE.match(request_body(text))):
             names = sorted((*APPS, *ALIASES, *registered_names()), key=len, reverse=True)
             app_pattern = "(?:" + "|".join(re.escape(name) for name in names) + "|it|that app|this app)"
             match = re.fullmatch(

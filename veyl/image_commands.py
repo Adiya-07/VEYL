@@ -7,7 +7,7 @@ from .conversion_commands import PREFIX, REF, SRC, TAIL, resolve_source, resolve
 from .language import _TOKEN, _unquote
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .permissions import confirm, RiskTier
-from .semantic import NEGATION
+from .nlu import is_negated
 from .editing import _check_paths
 
 _SOURCE = rf"(?P<source>{SRC})"
@@ -25,7 +25,7 @@ _PATTERNS = (
 
 
 def run_image_command(text, context=None, *, policy=None, workspace=None, request_user=None):
-    if NEGATION.search(text):
+    if is_negated(text):
         return None
     for operation, pattern in _PATTERNS:
         match = re.fullmatch(PREFIX + pattern + _SAVE, text.strip(), re.I)

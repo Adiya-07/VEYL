@@ -7,7 +7,7 @@ from .archives import create_zip, extract_zip, inspect_zip
 from .conversion_commands import PREFIX, REF, TAIL, resolve_source, resolve_output
 from .language import _TOKEN, _unquote
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
-from .semantic import NEGATION
+from .nlu import is_negated
 
 _GROUP = r"(?:those files|these files|selected files|the selected files)"
 _ARCHIVE_REF = r"(?:that archive|this archive|that zip|this zip)"
@@ -36,7 +36,7 @@ def _sources(token, context, policy, workspace, operation):
 
 
 def run_archive_command(text, context=None, *, policy=None, workspace=None, request_user=None):
-    if NEGATION.search(text):
+    if is_negated(text):
         return None
     for operation, pattern in _PATTERNS:
         match = re.fullmatch(PREFIX + pattern + TAIL, text.strip(), re.I)

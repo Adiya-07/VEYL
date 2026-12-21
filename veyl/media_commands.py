@@ -8,7 +8,7 @@ from .media import FORMATS, VIDEO, transform_media
 from .editing import _check_paths
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .permissions import confirm, RiskTier
-from .semantic import NEGATION
+from .nlu import is_negated
 from .session import _selection_identity
 
 _SOURCE = rf"(?P<source>{SRC})"
@@ -33,7 +33,7 @@ def _seconds(text):
 
 
 def run_media_command(text, context=None, *, policy=None, workspace=None, request_user=None):
-    if NEGATION.search(text):
+    if is_negated(text):
         return None
     for operation, pattern in _PATTERNS:
         match = re.fullmatch(PREFIX + pattern + _SAVE, text.strip(), re.I)

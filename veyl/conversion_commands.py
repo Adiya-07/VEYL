@@ -1,5 +1,4 @@
 """Explicit and model-assisted conversion requests, grounded in user text."""
-import json
 import re
 from pathlib import Path
 
@@ -7,12 +6,12 @@ from .conversion import convert_file, format_name
 from .language import _TOKEN, _unquote
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .resolver import discover
-from .semantic import NEGATION
+from .nlu import is_negated, request_body, strict_json
 
-PREFIX = r"(?:(?:yo|hey|bro|bruh|please)[, ]+)*(?:(?:can|could|would) you |lemme )?"
+PREFIX = r"(?:(?:yo|hey|bro|bruh|please|pls|plz)[, ]+)*(?:(?:can|could|would) you |(?:i need|i want) you to |lemme )?"
 REF = r"(?:it|that (?:file|image|photo|document|spreadsheet|video|audio|song|clip)|this (?:file|image|photo|document|spreadsheet|video|audio|song|clip))"
 SRC = rf"(?:{REF}|{_TOKEN})"
-TAIL = r"(?: please| real quick| right now)?[.!?]?"
+TAIL = r"(?: please| pls| plz| real quick| right now| for me)?[.!?]?"
 PATTERN = re.compile(
     rf"{PREFIX}(?:convert|change|turn|make) (?P<source>{SRC}) (?:to|into|as) (?:an? )?\.?(?P<format>[a-zA-Z0-9]+)(?: file| image| document| spreadsheet| video| audio)?(?: save as (?P<output>{_TOKEN}))?{TAIL}",
     re.I,
@@ -24,9 +23,10 @@ _UNSAFE = re.compile(r"\b(?:how|why|what|and|then|or|also|after|before|delete|re
 
 def _model_fields(text, classify):
     formats = _FORMAT.findall(text)
-    if not classify or not _CUE.search(text) or _UNSAFE.search(text) or len(formats) != 1:
+    if (not classify or not _CUE.search(text) or _UNSAFE.search(text) or len(formats) != 1
+            or not re.match(r"^(?:i (?:need|want)|convert|change|turn|make)\b", request_body(text), re.I)):
         return None
-    data = json.loads(classify(text))
+    data = strict_json(classify(text))
     if (not isinstance(data, dict) or set(data) != {"intent", "source", "format"}
             or any(type(v) is not str or len(v) > 1024 for v in data.values())
             or data["intent"] != "convert"):
@@ -40,7 +40,7 @@ def _model_fields(text, classify):
     if re.fullmatch(REF, source, re.I):
         if filenames or not re.search(r"\b" + re.escape(source) + r"\b", text, re.I):
             raise PathDenied("Specify the actual file.")
-    elif len(filenames) != 1 or source.casefold() != filenames[0].casefold():
+    elif len(filenames) != 1 or source != filenames[0]:
         raise PathDenied("Specify one exact filename.")
     return {"source": source, "format": formats[0], "output": None}
 
@@ -65,7 +65,7 @@ def resolve_output(token, default, workspace):
 
 def run_conversion_command(text, context=None, *, policy=None, workspace=None, request_user=None, classify=None):
     text = text.strip()
-    if NEGATION.search(text):
+    if is_negated(text):
         return None
     try:
         match = PATTERN.fullmatch(text)
