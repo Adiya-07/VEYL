@@ -97,6 +97,7 @@ def main():
             print("bye.")
             break
         if user_input.lower() == "history":
+            context.workflow = None
             context.file_choice = None
             context.language_dialogue = None
             print_history()
@@ -108,6 +109,7 @@ def main():
             continue
 
         if handle_recovery(user_input):
+            context.workflow = None
             context.file_choice = None
             context.language_dialogue = None
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:

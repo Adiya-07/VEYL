@@ -75,6 +75,20 @@ def file_identity(path):
     return stat_identity(safe_path(path).stat())
 
 
+def path_witness(path, policy):
+    """Snapshot a path for workflow preconditions and verified outputs."""
+    p = policy.check(path)
+    try:
+        info = p.stat()
+    except FileNotFoundError:
+        return "missing", ()
+    if stat.S_ISDIR(info.st_mode) and info.st_ino:
+        return "folder", (info.st_dev, info.st_ino)
+    if stat.S_ISREG(info.st_mode):
+        return "file", file_identity(p)
+    raise PathDenied("Workflow requires an identifiable regular file or folder.")
+
+
 def system_roots(path):
     home = Path.home()
     roots = [
