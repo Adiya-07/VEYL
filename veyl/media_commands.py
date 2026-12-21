@@ -70,7 +70,7 @@ def run_media_command(text, context=None, *, policy=None, workspace=None, reques
             result = transform_media(source, target, (src, dst), identity, start=start, end=end,
                                      quality=quality, smaller=operation == "compress")
             if context is not None:
-                context.remember(result)
+                context.remember(result, output=True)
             return f"Saved: {result} ({identity[2]} to {Path(result).stat().st_size} bytes)"
         except AmbiguousFile as exc:
             return clarify(exc, context, lambda: run_media_command(text, context, policy=policy, workspace=workspace, request_user=request_user), policy)

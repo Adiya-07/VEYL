@@ -80,7 +80,7 @@ def run_image_command(text, context=None, *, policy=None, workspace=None, reques
             else:
                 result = compress_image(item, target, value)
             if context is not None:
-                context.remember(result)
+                context.remember(result, output=True)
             if operation == "compress":
                 return f"Saved: {result} ({item[1][2]} to {Path(result).stat().st_size} bytes)"
             return f"Saved: {result}"

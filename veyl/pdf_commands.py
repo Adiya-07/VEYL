@@ -132,8 +132,7 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
                     if result.startswith("Replaced:") and context is not None:
                         context.clear()
                         try:
-                            context.remember(source)
-                            context.current_output = source, _selection_identity(source)
+                            context.remember(source, output=True)
                         except (OSError, ValueError, RuntimeError):
                             context.clear()
                             context.current_output = None

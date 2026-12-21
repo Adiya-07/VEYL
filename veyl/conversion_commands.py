@@ -88,7 +88,7 @@ def run_conversion_command(text, context=None, *, policy=None, workspace=None, r
         if not result:
             return "Conversion cancelled."
         if context is not None:
-            context.remember(result)
+            context.remember(result, output=True)
         return f"Saved: {result}"
     except AmbiguousFile as exc:
         return clarify(exc, context, lambda: run_conversion_command(text, context, policy=policy, workspace=workspace, request_user=request_user, classify=classify), policy)
