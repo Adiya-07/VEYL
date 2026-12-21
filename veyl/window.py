@@ -15,6 +15,7 @@ from .pdf_merge import inspect_input
 from .permissions import RiskTier
 from .nlu import is_negated
 from .session import SessionContext, is_context_clear
+from .memory import clears_inference_cache
 from .split_window import SplitWindow
 
 
@@ -87,7 +88,7 @@ class VeylWindow:
         try:
             result = convert_file(source, target, request_user=self.confirm)
             if result:
-                self.context.remember(result)
+                self.context.remember(result, output=True)
                 messagebox.showinfo("Converted copy saved", str(result), **options)
         except Exception as exc:
             messagebox.showerror("Conversion refused", str(exc), **options)
@@ -143,6 +144,8 @@ class VeylWindow:
 
     def run(self, text):
         text = normalize_read_command(text.strip())
+        if is_context_clear(text) or clears_inference_cache(text):
+            self.planner.clear_understanding_cache()
         if is_context_clear(text):
             self.window_session.clear()
             self.apps.forget()

@@ -21,6 +21,7 @@ from .undo import handle_undo
 from .language import normalize_read_command
 from .nlu import is_negated
 from .session import SessionContext, is_context_clear
+from .memory import clears_inference_cache
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 
 
@@ -63,6 +64,7 @@ def main():
     print(f"AI model: {planner.model} | Fast path enabled")
     print("Type recycle bin to list deleted files; restore <ID> to recover one.")
     print("Type undo list to see reversible file operations; undo <ID> to reverse one.")
+    print("Optional persistent file memory: memory on, memory status, recall last output.")
     context = SessionContext()
     apps = AppController()
     window_session = WindowSession()
@@ -117,6 +119,8 @@ def main():
                 window_session.clear()
             continue
 
+        if is_context_clear(user_input) or clears_inference_cache(user_input):
+            planner.clear_understanding_cache()
         if is_context_clear(user_input):
             window_session.clear()
             apps.forget()

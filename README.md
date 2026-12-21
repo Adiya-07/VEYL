@@ -176,6 +176,72 @@ supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
 
+## Phase 3.5.3 — Persistent file memory and faster repeated interpretation
+
+Memory is **off by default**. The CLI and desktop share the local state store;
+only explicit commands enable or manage it. Enable it once, work with a
+disposable file, and restart VEYL to test recall:
+
+```text
+memory on
+find report.pdf
+remember it as college report
+recall college report
+where is it now?
+```
+
+| Command | Behavior |
+| --- | --- |
+| `memory on` / `memory status` | Opt in to future verified file observations; inspect the setting and counts |
+| `remember it as college report` | Save the current unambiguous file under a user-chosen label |
+| `remember report.pdf as college report` | Resolve an exact name or unique stem and save its label; quote filenames containing delimiters |
+| `recall college report` | Check policy and file identity; explicitly select the remembered file |
+| `recall last file` / `recall last output` | Recall the most recent verified observation or file output |
+| `show memory` / `memory recent` | List verified labels or recent observations without selecting a file |
+| `forget memory college report` | Remove one named label (not the actual file or separate recent observation) |
+| `clear memory` | Erase saved entries and clear active file context; keep the opt-in setting |
+| `memory off` | Erase saved entries and disable future tracking |
+| `clear context` | Clear session context and the in-process NLP cache, not saved memory |
+
+The local SQLite database lives in VEYL's existing state directory. It
+holds at most 32 named labels, 20 recent observations and one last output.
+Recent observations and the last output expire after 30 days; explicit labels
+remain until forgotten. The database is bounded and uses parameterized
+queries, transactional updates, and secure-delete mode. It stores paths,
+labels, timestamps and metadata identities, not documents, extracted text,
+conversation history or model prompts. It is not encrypted or a forensic
+erasure guarantee; account-level filesystem access and backups still matter.
+If the database is corrupt or unrecognized, VEYL refuses memory operations
+rather than replacing it automatically. Existing execution history,
+permissions and undo records are independent of this optional store.
+
+Recall never automatically carries a previous session's active selection
+into a new process. Explicit recall rechecks current permissions, the original
+path and file metadata; moved, changed, deleted or blocked items are refused,
+with no fallback to a different file. Direct write actions retain existing
+confirmation and validation. Labels do not track renames automatically; forget
+and rebind a stale label. Ranked results and multiple-file search results are
+not automatically persisted as selected files.
+
+### Performance
+
+- Ordinary local commands and explicit memory commands need **zero Ollama
+  inference calls**. Recall uses an indexed lookup and metadata checks, not
+  whole-file hashing or filesystem-wide discovery. The optional store is
+  not created merely by running VEYL; an absent/disabled store takes a cheap
+  fast path. Memory write failures do not fail an otherwise successful file
+  action.
+- The local model interpreter caches up to 32 **complete and grounded**
+  responses in process memory for up to 120 seconds. Only the exact same
+  request and model can reuse a result. Every use still revalidates the
+  interpretation, presents its review, resolves the file and checks current
+  permissions. Cached responses never authorize actions or store tool
+  results; invalid, incomplete and clarification responses are not cached.
+- No memory contents are injected into the local model prompt. Existing
+  Ollama keep-alive and deterministic routing remain in place. New or
+  uncached semantic clauses still require inference. Actual Qwen latency
+  and model accuracy on the target laptop require manual benchmarking.
+
 ## Phase 3.5.2 — Reviewable multi-step workflows
 
 A single request can contain two to six ordered steps, separated by `then`,
@@ -335,6 +401,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | ollama_planner.py, semantic.py | Local model intent extraction, validation and resolution |
 | session.py | Verified short-term file context |
 | workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
+| memory.py | Opt-in persistent file labels, recent observations and verified local recall |
 | validation.py, path_policy.py | Argument and filesystem authorization |
 | permissions.py, permission_commands.py | Risk tiers and direct user permission management |
 | executor.py, tools.py, registry.py | Shared execution, frontend approval adapter and explicitly grouped whitelisted operations |
@@ -344,7 +411,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 
 ## Verification
 
-Phase 3.5.1 was merged in [PR #18](https://github.com/Adiya-07/VEYL/pull/18). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50827621619) passed on Windows and Ubuntu. Subsequent workflow changes require a fresh regression run.
+Phase 3.5.2 was merged in [PR #19](https://github.com/Adiya-07/VEYL/pull/19). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50834246516) passed on Windows and Ubuntu. Subsequent memory and performance changes require a fresh regression run.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -368,7 +435,7 @@ These are manual checks, not reported as passed by the automated suite.
 - Application-level protection, not an operating-system sandbox. Concurrent filesystem changes can still race validation. Use a dedicated workspace, avoid broad sensitive grants and keep independent backups.
 - Local model interpretation is imperfect; workflows support a bounded ordered subset of filesystem and PDF operations, not general autonomous planning.
 - Fingerprinting large files adds overhead. The journal is not a transactional filesystem. An interrupted operation may require manual recovery.
-- Cross-volume move and recovery are unsupported. Session awareness and file selections are intentionally bounded; long-term memory is not implemented.
+- Cross-volume move and recovery are unsupported. Session awareness and file selections are intentionally bounded; persistent memory covers opt-in file references only, not general conversation history or a semantic memory index.
 - History logging is best-effort and reports failures; direct commands do not all use the shared executor.
 
 ## Roadmap

@@ -101,7 +101,7 @@ def run_advanced_pdf(text, context, policy, workspace, resolve_output, request_u
                     if compression.status == "cancelled":
                         return "PDF operation cancelled."
                     if context is not None:
-                        context.remember(compression.path)
+                        context.remember(compression.path, output=True)
                     return (f"Saved: {compression.path} "
                             f"({format_size(compression.original_bytes)} → {format_size(compression.candidate_bytes)})")
                 if operation == "split":
@@ -126,7 +126,7 @@ def run_advanced_pdf(text, context, policy, workspace, resolve_output, request_u
             if not result:
                 return "PDF operation cancelled."
             if context is not None:
-                context.remember(result)
+                context.remember(result, output=True)
             return f"Saved: {result}"
         except AmbiguousFile as exc:
             if operation == "merge":

@@ -1,11 +1,14 @@
 """Bounded, in-memory context derived only from verified executor outcomes."""
 import re
+import sqlite3
+import stat
 from time import monotonic
 from pathlib import Path
 
 from .executor import execute_tool_call
-from .path_policy import AccessPolicy, PathDenied, file_identity as _selection_identity
+from .path_policy import AccessPolicy, PathDenied, file_identity as _selection_identity, stat_identity
 from .undo import undo_action, _load, _validate, _fingerprint
+from .memory import MemoryStore, handle_memory
 
 REFERENCE = re.compile(r"^(?:it|that file|this file|that|this)$", re.I)
 UNDO_REQUEST = re.compile(r"^(?:(?:yo|bro|bruh|please|hey)[ ,]+)*(?:undo(?: (?:that|it|that shit|the last action|my last action|what we just did|what i just did|what you just did|the last thing we did))?|put it back|revert (?:that|it|the last action))(?: (?:please|real quick|now))?[.!]?$", re.I)
@@ -21,7 +24,9 @@ def is_context_clear(text):
 
 
 class SessionContext:
-    def __init__(self, executor=None):
+    def __init__(self, executor=None, *, memory=None):
+        self.memory = MemoryStore() if memory is None else memory
+        self.memory_warning = None
         self.current_output = None
         self.recent_files = []
         self.workflow_running = False
@@ -135,6 +140,8 @@ class SessionContext:
         self.clear()
         self.selection = tuple(entries)
         self.selection_notice = ""
+        if len(entries) == 1:
+            self._recent(entries[0][0], identity=entries[0][1])
         return f"{len(entries)} file(s) explicitly selected:\n" + "\n".join(str(p) for p, _ in entries)
 
     def _remember_search(self, result):
@@ -224,22 +231,41 @@ class SessionContext:
         if "error" not in outcome and name == "pdf_page_count":
             self.remember(args["source"])
             self.document_properties["pages"] = outcome["result"]
-        elif self.path and name.startswith("pdf_"):
-            self.current_output = self.path, _selection_identity(self.path)
-            self._recent(self.path)
-        elif self.path:
-            self._recent(self.path)
+        elif self.path and "error" not in outcome and name in {
+                "rename_file", "move_file", "copy_file", "create_file",
+                "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert", "pdf_create"}:
+            self._recent(self.path, output=True)
         return outcome
 
-    def _recent(self, path):
-        self.recent_files = ([(path, _selection_identity(path))] + [item for item in self.recent_files if item[0] != path])[:20]
+    def _recent(self, path, *, output=False, identity=None):
+        # Reuse the metadata snapshot for the in-memory and persistent
+        # contexts; automatic memory failures never undo a completed action.
+        try:
+            info = AccessPolicy.load().check(path).stat()
+            current = stat_identity(info)
+            if identity is not None and current != identity:
+                raise PathDenied("File changed before it could be remembered.")
+            if self.fingerprint is not None and self.path == path:
+                # Compare the raw path timestamps used by the fingerprint;
+                # memory's separate identity normalizes Windows birth time.
+                raw = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+                       info.st_ctime_ns, stat.S_IMODE(info.st_mode))
+                if tuple(self.fingerprint["identity"]) != raw:
+                    raise PathDenied("File changed before it could be remembered.")
+            self.recent_files = ([(path, current)] + [item for item in self.recent_files if item[0] != path])[:20]
+            if output:
+                self.current_output = path, current
+            self.memory.record(path, current, output=output)
+            self.memory_warning = None
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, sqlite3.Error):
+            self.memory_warning = "Automatic memory recording failed."
 
-    def remember(self, value):
+    def remember(self, value, *, output=False):
         path = AccessPolicy.load().check(value)
         fingerprint = _fingerprint(path)
         self.clear()
         self.path, self.fingerprint = path, fingerprint
-        self._recent(path)
+        self._recent(path, output=output)
 
     def resolve(self, write=False):
         if self.selection:
@@ -277,6 +303,7 @@ class SessionContext:
                 source = AccessPolicy.load().check(data["source"])
                 self.path = source
                 self.fingerprint = _fingerprint(source)
+                self._recent(source, output=True)
             return result
         except (OSError, ValueError, RuntimeError, TypeError):
             self.clear()
@@ -294,6 +321,9 @@ class SessionContext:
             self.recent_files.clear()
             self.current_output = None
             return "Session context cleared."
+        memory_reply = handle_memory(self, text)
+        if memory_reply is not None:
+            return memory_reply
         selection = self.select_discovery(text)
         if selection is not None:
             return selection

@@ -19,12 +19,16 @@ Setup:
 """
 
 import os
+from collections import OrderedDict
+from time import monotonic
 import platform
 from pathlib import Path
 
 from .tools import ollama_tool_schemas
 from .semantic import PROMPT
 
+CACHE_LIMIT = 32
+CACHE_SECONDS = 120
 MODEL = os.environ.get("VEYL_MODEL", os.environ.get("NEXUS_MODEL", "qwen2.5:3b"))
 
 SYSTEM_PROMPT = """You are VEYL, an AI that helps a user operate their computer \
@@ -59,6 +63,7 @@ class OllamaPlanner:
     def __init__(self, model: str | None = None):
         self.model = model or MODEL
         self.tools = ollama_tool_schemas()
+        self._understanding_cache = OrderedDict()
 
     def classify_pdf(self, text):
         prompt = ("Return JSON for one explicit PDF operation: pdf_rotate(page,angle clockwise), "
@@ -92,9 +97,35 @@ class OllamaPlanner:
         except Exception as exc:
             raise ValueError("Local AI unavailable; try an explicit app command.") from exc
 
+    def clear_understanding_cache(self):
+        self._understanding_cache.clear()
+
     def understand(self, text):
-        from .understanding import model_prompt
-        return self._classify(text, model_prompt())
+        from .understanding import decode, fallback_allowed, model_prompt
+        if not fallback_allowed(text):
+            raise ValueError("Unsupported or ambiguous request.")
+        # Cache only the exact, grounded interpretation. Never cache a
+        # resolved path, confirmation, tool result, or incomplete dialogue.
+        key = (self.model, text)
+        cached = self._understanding_cache.pop(key, None)
+        if cached is not None and monotonic() <= cached[0]:
+            try:
+                interpretation = decode(cached[1], text)
+                if interpretation is not None and not interpretation.missing:
+                    self._understanding_cache[key] = cached
+                    return cached[1]
+            except (ValueError, RuntimeError, OSError):
+                pass
+        raw = self._classify(text, model_prompt())
+        try:
+            interpretation = decode(raw, text)
+            if interpretation is not None and not interpretation.missing:
+                self._understanding_cache[key] = (monotonic() + CACHE_SECONDS, raw)
+                while len(self._understanding_cache) > CACHE_LIMIT:
+                    self._understanding_cache.popitem(last=False)
+        except (ValueError, RuntimeError, OSError, TypeError):
+            pass
+        return raw
 
     def classify(self, text):
         return self._classify(text, PROMPT)

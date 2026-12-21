@@ -70,7 +70,7 @@ def run_archive_command(text, context=None, *, policy=None, workspace=None, requ
                 target = resolve_output(out, default, workspace)
                 result = create_zip(sources, target, request_user=request_user)
                 if result and context is not None:
-                    context.remember(result)
+                    context.remember(result, output=True)
             else:
                 target = resolve_output(out, source.with_name(source.stem + "_extracted"), workspace)
                 result = extract_zip(source, target, request_user=request_user)
