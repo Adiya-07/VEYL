@@ -16,6 +16,7 @@ from enum import Enum
 
 class RiskTier(Enum):
     READ_ONLY = "read_only"          # e.g. search, list, read — auto-run
+    SENSITIVE_READ = "sensitive_read"  # screen pixels — fresh explicit consent
     REVERSIBLE_WRITE = "reversible"  # e.g. move, copy, rename, create folder — confirm
     DESTRUCTIVE = "destructive"      # e.g. delete, overwrite — explicit typed confirm
     BLOCKED = "blocked"              # e.g. raw shell exec, system file edits — never allowed
@@ -47,6 +48,8 @@ def _terminal_response(request):
         print(request.warning)
     else:
         print(f"\nVEYL wants to: {request.plan}")
+        if request.warning:
+            print(request.warning)
     return input(request.prompt)
 
 
@@ -68,6 +71,12 @@ def confirm(action_name: str, args: dict, tier: RiskTier, *, request_user=None) 
         return True
     if tier == RiskTier.REVERSIBLE_WRITE:
         request = ConfirmationRequest(action_name, tier, plan, "", "Proceed? [y/N]: ")
+    elif tier == RiskTier.SENSITIVE_READ:
+        request = ConfirmationRequest(
+            action_name, tier, plan,
+            "This may reveal private visible text. Approve only when the intended content is on screen. "
+            "The OCR result will be displayed in this session.",
+            "Capture once? [y/N]: ")
     elif tier == RiskTier.DESTRUCTIVE:
         warning = ("This moves the file to the recycle bin. Unpinned files expire automatically; restore is user-controlled."
                    if action_name == "delete_file" else "This cannot be easily undone.")
@@ -80,6 +89,6 @@ def confirm(action_name: str, args: dict, tier: RiskTier, *, request_user=None) 
     response = respond(request)
     if type(response) is not str:
         return False
-    if tier == RiskTier.REVERSIBLE_WRITE:
+    if tier in {RiskTier.REVERSIBLE_WRITE, RiskTier.SENSITIVE_READ}:
         return response.strip().lower() == "y"
     return response.strip() == action_name

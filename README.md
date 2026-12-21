@@ -1,6 +1,6 @@
 # VEYL — Local AI Desktop Assistant
 
-Phase 3 | Expanded Windows application control and desktop context — development candidate
+Phase 4.1 | On-demand Windows screen OCR — development candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
 
@@ -69,7 +69,7 @@ Available in the terminal and graphical command box on Windows:
 | inspect that window / minimize that window / restore that window | Recheck the remembered target; request fresh approval for state changes |
 | forget that window / clear context | Clear the window reference |
 
-Window references are not persistent and do not authorize writes. State changes recheck the target around approval and reject an expired remembered reference. Windows can still change concurrently between validation and native API execution; the checks are not an OS security boundary. Window titles may change, causing a conservative refusal. Coordinates may be DPI-dependent; an accepted native request is not proof of a completed state change. Discovery and context are on demand, not screenshot capture, OCR, background tracking or long-term memory. The new Windows-specific native features need manual interactive desktop smoke testing even when automated regression tests pass.
+Window references are not persistent and do not authorize writes. State changes recheck the target around approval and reject an expired remembered reference. Windows can still change concurrently between validation and native API execution; the checks are not an OS security boundary. Window titles may change, causing a conservative refusal. Coordinates may be DPI-dependent; an accepted native request is not proof of a completed state change. These Phase 3 desktop metadata commands do not capture screenshots or OCR; Phase 4.1 adds a separate consented screen reader. No background tracking is enabled. The new Windows-specific native features need manual interactive desktop smoke testing even when automated regression tests pass.
 
 ## Setup
 
@@ -175,6 +175,70 @@ multi-step instructions. The bounded workflow engine below can combine
 supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
+
+## Phase 4.1 — On-demand screen text recognition (Windows)
+
+VEYL can read the visible text on the primary Windows display using local
+Tesseract OCR. This is a separate direct user command, not a model tool or
+workflow operation. It does not attempt general visual reasoning, identify
+objects, click screen coordinates, read hidden windows, or monitor the desktop.
+
+In the terminal or desktop command box:
+
+```text
+screen status
+read screen
+what text is on my screen?
+```
+
+Status checks setup without capturing anything. Every screen read requires a
+new privacy confirmation. Arrange the intended window on the primary display
+before approving (keep the VEYL window from covering it). VEYL captures once
+after approval, uses the existing Pillow dependency to prepare an in-memory
+image, runs Tesseract through fixed stdin/stdout arguments, and displays
+recognized text. OCR is best-effort; small text, protected content, layered
+windows and unusual layouts may not be recognized accurately.
+
+The capture is restricted to the primary display, with a 16-megapixel limit
+checked after capture. OCR input is downscaled to at most 4 megapixels and 3000
+pixels on its longest side, converted to grayscale, and encoded in memory.
+The OCR process has a 15-second timeout and a two-thread OpenMP limit. Output
+is checked for size and capped at 12,000 characters and 200 lines for display.
+The image is closed after encoding; VEYL does not save screenshots, record OCR
+text in a workflow or memory database, or send the pixels or text to Ollama.
+The displayed OCR text **remains in your terminal scrollback or desktop results
+panel** and may contain private information. It is data, never an instruction
+to the executor. No screen-read permission is persisted.
+
+### Optional OCR setup
+
+Install [Tesseract locally](https://tesseract-ocr.github.io/tessdoc/Installation)
+from a trusted Windows installer, including English language data. VEYL looks
+for the conventional `Tesseract-OCR\tesseract.exe` location in Program Files,
+or an explicit, absolute path supplied by the user. It never downloads an
+executable or searches the current directory or PATH.
+
+For a nonstandard installation, set in PowerShell before starting VEYL:
+
+```powershell
+$env:VEYL_TESSERACT_PATH = "C:\Program Files\Tesseract-OCR\tesseract.exe"
+python -m veyl.main
+```
+
+English (`eng`) is the default. To read both English and Tamil, install the
+corresponding traineddata files and set
+`$env:VEYL_OCR_LANGUAGE = "eng+tam"` before startup. Up to three simple
+three-letter language codes are supported. Invalid setup is refused without
+taking a screenshot. The configured executable identity is checked again
+after approval and before OCR.
+
+Automated tests validate consent, refusal, direct-only routing, output limits,
+fixed local OCR arguments, timeouts, and executable changes. Where Tesseract
+and English data are installed, an optional integration test OCRs a synthetic
+image without reading the desktop. Actual interactive Windows capture still
+requires a manual smoke test: open a non-sensitive Notepad document, position
+VEYL out of the way, decline one request, then approve one and inspect the OCR
+result. The normal local file/app commands continue working without Tesseract.
 
 ## Phase 3.5.5 — Performance and diagnostics
 
@@ -526,6 +590,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | fast_path.py, language.py | Deterministic parsing and aliases |
 | ollama_planner.py, semantic.py | Local model intent extraction, validation and resolution |
 | performance.py, benchmark.py | Bounded timing diagnostics and disposable local/live benchmarks |
+| screen_context.py | Direct-only, freshly approved Windows screen OCR |
 | session.py | Verified short-term file context |
 | workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
 | workflow_recovery.py | Local workflow journal, explicit rollback review and conservative reverse execution |
@@ -539,7 +604,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 
 ## Verification
 
-Phase 3.5.2 was merged in [PR #19](https://github.com/Adiya-07/VEYL/pull/19). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50834246516) passed on Windows and Ubuntu. Subsequent memory and performance changes require a fresh regression run.
+Phase 3.5.5 was merged in [PR #22](https://github.com/Adiya-07/VEYL/pull/22). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50843864235) passed on Windows and Ubuntu. Phase 4 work requires fresh regression and interactive Windows capture testing.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -572,7 +637,7 @@ These are manual checks, not reported as passed by the automated suite.
 - Phase 1.5: hybrid routing, reliability, recovery, short-term context and performance.
 - Phase 2: file transformation (PDF, conversion/compression, image, media) with on-demand interactive editing; no content generation.
 - Phase 3: expanded application discovery and control beyond the initial Windows allowlist.
-- Phase 4: screen understanding and memory.
+- Phase 4: screen understanding and memory; 4.1 starts with explicitly approved local screen OCR.
 - Phase 5: voice and proactive assistance.
 - Long-term goal: a local AI-native desktop interaction layer.
 
