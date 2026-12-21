@@ -56,13 +56,23 @@ def safe_path(value):
         raise PathDenied("Cannot safely resolve path.") from exc
 
 
+def stat_identity(info, *, windows=os.name == "nt"):
+    """Comparable file metadata from a path or an opened file descriptor."""
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino
+            or getattr(info, "st_file_attributes", 0) & 0x400):
+        raise PathDenied("Selection requires identifiable regular files.")
+    # Windows Python 3.12+ may expose creation time through stat().st_ctime
+    # but metadata change time through fstat().st_ctime. Compare birth time
+    # consistently; descriptor change time is checked separately during reads.
+    identity_time = (getattr(info, "st_birthtime_ns", info.st_ctime_ns)
+                     if windows else info.st_ctime_ns)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+            identity_time, stat.S_IMODE(info.st_mode))
+
+
 def file_identity(path):
     """Metadata snapshot for a verified file, not a filesystem lock."""
-    info = safe_path(path).stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino:
-        raise PathDenied("Selection requires identifiable regular files.")
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-            info.st_ctime_ns, stat.S_IMODE(info.st_mode))
+    return stat_identity(safe_path(path).stat())
 
 
 def system_roots(path):

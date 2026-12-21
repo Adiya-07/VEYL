@@ -9,13 +9,12 @@ from io import BytesIO
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import sys
 from time import monotonic
 import zipfile
 
-from .path_policy import AccessPolicy, PathDenied, file_identity
+from .path_policy import AccessPolicy, PathDenied, file_identity, stat_identity
 
 MAX_ENTRIES = 5000
 MAX_RESULTS = 30
@@ -186,13 +185,6 @@ class SearchResults:
         return "\n".join(lines)
 
 
-def _stat_identity(info):
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not info.st_ino:
-        raise PathDenied("Not an identifiable regular file.")
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
-            info.st_ctime_ns, stat.S_IMODE(info.st_mode))
-
-
 def _read_snapshot(path, identity, policy):
     path = policy.check(path)
     if file_identity(path) != identity or identity[2] > MAX_DOCUMENT_BYTES:
@@ -200,10 +192,13 @@ def _read_snapshot(path, identity, policy):
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
-        if _stat_identity(os.fstat(stream.fileno())) != identity:
+        before = os.fstat(stream.fileno())
+        if stat_identity(before) != identity:
             raise PathDenied("Document changed before reading.")
         data = stream.read(MAX_DOCUMENT_BYTES + 1)
-        if len(data) > MAX_DOCUMENT_BYTES or _stat_identity(os.fstat(stream.fileno())) != identity:
+        after = os.fstat(stream.fileno())
+        if (len(data) > MAX_DOCUMENT_BYTES or stat_identity(after) != identity
+                or before.st_ctime_ns != after.st_ctime_ns):
             raise PathDenied("Document changed while reading.")
     if file_identity(policy.check(path)) != identity:
         raise PathDenied("Document changed after reading.")

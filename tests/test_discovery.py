@@ -4,13 +4,15 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import stat
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from veyl.discovery import SearchQuery, discover, modified_window, minimum_size
 from veyl.discovery_commands import parse_discovery, run_discovery_command, render_query
-from veyl.path_policy import AccessPolicy, PathDenied
+from veyl.path_policy import AccessPolicy, PathDenied, stat_identity
 from veyl.router import route_request
 from veyl.session import SessionContext
 from veyl.understanding import decode
@@ -92,6 +94,25 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([h.path for h in self.find(query="university coursework", folder="college").hits], [a])
         self.assertEqual([h.path for h in self.find(query="coursework", folder="college").hits], [a])
         self.assertEqual([h.path for h in self.find(query="university coursework").hits], [a])
+
+    def test_windows_stat_and_fstat_use_the_same_birth_time(self):
+        # Windows can report creation time for a path and change time for
+        # the same open handle. They must still refer to the same file.
+        common = dict(st_mode=stat.S_IFREG | 0o666, st_nlink=1, st_ino=22,
+                      st_dev=7, st_size=100, st_mtime_ns=300,
+                      st_birthtime_ns=100, st_file_attributes=0)
+        path_stat = SimpleNamespace(**common, st_ctime_ns=100)
+        handle_stat = SimpleNamespace(**common, st_ctime_ns=200)
+        self.assertEqual(stat_identity(path_stat, windows=True),
+                         stat_identity(handle_stat, windows=True))
+        self.assertNotEqual(stat_identity(path_stat, windows=False),
+                            stat_identity(handle_stat, windows=False))
+        handle_stat.st_ino = 23
+        self.assertNotEqual(stat_identity(path_stat, windows=True),
+                            stat_identity(handle_stat, windows=True))
+        handle_stat.st_nlink = 2
+        with self.assertRaises(PathDenied):
+            stat_identity(handle_stat, windows=True)
 
     def test_actual_text_content_not_filename_only(self):
         good = self.put("notes.txt", "Semester marks: 88 and 91")
