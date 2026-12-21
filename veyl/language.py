@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .executor import execute_tool_call
+from .nlu import valid_component
 
 READ_ALIASES = {
     "recyle bin": "recycle bin",
@@ -72,7 +73,7 @@ def normalize_read_command(text):
 
 
 def _unquote(token):
-    return token[1:-1] if token[0] in ("'", '"') else token
+    return token[1:-1] if len(token) >= 2 and token[0] == token[-1] and token[0] in ("'", '"') else token
 
 
 def _resolve(token, policy, write, workspace):
@@ -81,7 +82,7 @@ def _resolve(token, policy, write, workspace):
         return policy.check(value, write=write)
     # Bare names resolve only directly inside the configured default workspace.
     # No implicit search across drives, no guessing extensions.
-    if not _SIMPLE.fullmatch(value) or value in {".", ".."}:
+    if not valid_component(value):
         raise PathDenied("Use a filename in the default workspace or an explicit absolute path.")
     base = policy.check(workspace)
     return policy.check(base / value, write=write)
@@ -107,6 +108,8 @@ def parse_file_intent(text, policy=None, workspace=None):
         raise PathDenied(f"File not found: {str(source)!r}. No action taken.")
     if verb == "rename":
         name = _unquote(dest)
+        if source.suffix and not Path(name).suffix:
+            raise PathDenied("Specify the exact new filename, including extension if intended.")
         # The common executor additionally validates the new filename.
         return "rename_file", {"source": str(source), "new_name": name}
     folder = _resolve(dest, policy, True, workspace)

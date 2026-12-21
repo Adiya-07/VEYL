@@ -1,5 +1,4 @@
 """Interpret model-proposed intents without trusting model-generated paths."""
-import json
 import re
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -7,6 +6,7 @@ from pathlib import Path
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .executor import execute_tool_call
 from .language import _ABSOLUTE, _resolve
+from .nlu import is_negated, parse_intent, strict_json, valid_component
 
 READ_COMMANDS = {"recycle_bin": "recycle bin", "undo_history": "undo list",
                  "permissions": "permissions", "history": "history"}
@@ -15,9 +15,8 @@ FIELDS = {"rename": ("target", "destination"), "move": ("target", "destination")
           "list": ("target",), "locate": ("target",), "create_file": ("target",), "create_folder": ("target",),
           "search": ("target", "destination")}
 INTENTS = set(FIELDS) | set(READ_COMMANDS) | {"clarify"}
-NEGATION = re.compile(r"\b(?:don't|do not|dont|never|cancel|stop|instead of|not)\b", re.I)
-BULK = re.compile(r"^(?:all|everything|anything|them|files|folders|every file|those files|these files|both files|all files|all of them|both)$", re.I)
-REFERENCE = re.compile(r"^(?:it|that file|this file|that|this)$", re.I)
+MUTATIONS = {"rename", "move", "copy", "delete", "create_file", "create_folder"}
+REFERENCE = re.compile(r"^(?:it|that file|this file|that one|this one|that|this)$", re.I)
 PROMPT = """Classify the latest user request. Return only a JSON object with exactly
 three string fields: intent, target, destination. Intent must be one of:
 rename, move, copy, delete, list, locate, create_file, create_folder, search, recycle_bin,
@@ -28,11 +27,12 @@ Python will resolve it if a verified session file exists.
 never generate paths, expand home directories, fix filename spelling, add
 extensions, or assume a file. For search, target is the literal filename
 glob and destination is the folder. Unused fields must be empty strings.
-Understand informal language, spelling errors and slang. If user asks a
+Understand informal language and slang, but do not guess misspelled filenames or action verbs. If user asks a
 question about how to do an action, negates it, requests multiple actions,
 bulk changes, permission changes, undo/restore, or is unclear, use clarify.
 Read-only bin/history requests are allowed, never empty or restore a bin.
 Use locate for questions asking where a file is. Use create_file for a new empty file, never create_folder for a file. For creation in a named folder, use clarify unless the target is an explicit complete path. Do not ignore requested content.
+Example: 'I need demo.txt moved to backup' -> {"intent":"move","target":"demo.txt","destination":"backup"}
 Example: 'yo change demo name to study' -> {"intent":"rename","target":"demo","destination":"study"}
 Example: 'lemme see what i deleted' -> {"intent":"recycle_bin","target":"","destination":""}
 Example: 'don't delete demo.txt' -> {"intent":"clarify","target":"","destination":""}
@@ -40,25 +40,18 @@ Example: 'don't delete demo.txt' -> {"intent":"clarify","target":"","destination
 
 
 def decode_intent(raw, text):
-    data = json.loads(raw)
+    data = strict_json(raw)
     if (not isinstance(data, dict) or set(data) != {"intent", "target", "destination"}
             or any(type(v) is not str or len(v) > 1024 for v in data.values())
             or data["intent"] not in INTENTS):
         raise PathDenied("Invalid model intent.")
-    intent = data["intent"]
-    if NEGATION.search(text):
+    if is_negated(text):
         return {"intent": "clarify", "target": "", "destination": ""}
-    required = FIELDS.get(intent, ())
-    for field in ("target", "destination"):
-        value = data[field]
-        if field in required:
-            # Model may extract spans, but may not invent a path or filename.
-            if (not value.strip() or value != value.strip() or any(ord(c) < 32 for c in value)
-                    or not re.search(r"(?<![\w./\\-])" + re.escape(value) + r"(?![\w./\\-])", text, re.I)
-                    or BULK.fullmatch(value)):
-                raise PathDenied("Please specify a literal file or folder name.")
-        elif value:
-            raise PathDenied("Unexpected model argument.")
+    if data["intent"] == "clarify" and not data["target"] and not data["destination"]:
+        return data
+    expected = parse_intent(text, extended=True)
+    if data != expected:
+        raise PathDenied("Model interpretation does not match one clear action and its exact arguments.")
     return data
 
 
@@ -119,60 +112,93 @@ def prepare_intent(data, policy, workspace, context=None):
     if intent == "list":
         return "list_directory", {"directory": str(_resolve(target, policy, False, workspace))}
     if intent == "search":
-        return "search_files", {"pattern": target, "directory": str(_resolve(dest, policy, False, workspace)), "recursive": True}
+        directory = _resolve(dest, policy, False, workspace) if dest else policy.check(workspace)
+        return "search_files", {"pattern": target, "directory": str(directory), "recursive": True}
     raise PathDenied("Please clarify one file operation at a time.")
 
 
-def run_semantic(text, classify, read_command, policy=None, workspace=None, execute=execute_tool_call, context=None):
-    """One model inference, then Python resolution and shared executor."""
+def _run_intent(data, read_command, policy, workspace, execute, context):
+    intent = data["intent"]
+    if intent in READ_COMMANDS:
+        read_command(READ_COMMANDS[intent])
+        return "Read-only request completed."
+    if intent == "clarify":
+        return "Please specify one operation and the exact file or folder you mean."
+    policy = AccessPolicy.load() if policy is None else policy
+    workspace = DEFAULT_WORKSPACE if workspace is None else workspace
+    if intent == "locate":
+        target = data["target"]
+        if REFERENCE.fullmatch(target):
+            if context is None:
+                raise PathDenied("Specify a filename.")
+            return context.location()
+        if context is not None:
+            context.clear()
+        # Do not retain an unrelated active file after an ambiguous search.
+        if _ABSOLUTE.match(target):
+            path = resolve_file(target, policy, workspace, False)
+            if context is not None:
+                context.remember(path)
+            return f"Current file: {path}"
+        if not valid_component(target):
+            raise PathDenied("Specify an exact filename.")
+        base = policy.check(workspace)
+        matches = []
+        pending = [base]
+        inspected = 0
+        while pending:
+            folder = pending.pop()
+            for child in folder.iterdir():
+                inspected += 1
+                if inspected > 5000:
+                    raise PathDenied("Search limit reached; specify a folder.")
+                try:
+                    path = policy.check(child)
+                    if path.is_dir():
+                        pending.append(path)
+                    elif path.is_file() and path.name.casefold() == target.casefold():
+                        matches.append(path)
+                except (OSError, PathDenied):
+                    continue
+        matches.sort(key=lambda path: str(path).casefold())
+        if len(matches) == 1 and context is not None:
+            context.remember(matches[0])
+        if len(matches) > 1:
+            return "Multiple matches. Specify the exact path:\n" + "\n".join(map(str, matches))
+        return str(matches[0]) if matches else "No accessible matching file."
+    call = prepare_intent(data, policy, workspace, context)
+    result = execute(*call)
+    return str(result.get("error", result.get("result")))
+
+
+def run_local_intent(text, read_command, policy=None, workspace=None,
+                     execute=execute_tool_call, context=None):
+    """Fast conversational route; only complete, independently parsed commands."""
+    data = parse_intent(text)
+    if data is None:
+        return None
     try:
-        if NEGATION.search(text):
-            return "No action taken. Please clarify your request."
-        data = decode_intent(classify(text), text)
-        intent = data["intent"]
-        if intent in READ_COMMANDS:
-            read_command(READ_COMMANDS[intent])
-            return "Read-only request completed."
-        if intent == "clarify":
-            return "Please specify one operation and the exact file or folder you mean."
-        policy = AccessPolicy.load() if policy is None else policy
-        workspace = DEFAULT_WORKSPACE if workspace is None else workspace
-        if intent == "locate":
-            target = data["target"]
-            if REFERENCE.fullmatch(target):
-                if context is None:
-                    raise PathDenied("Specify a filename.")
-                return context.location()
-            if context is not None and context.path is not None and context.path.name.casefold() == target.casefold():
-                return context.location()
-            # Exact filename search, bounded to the approved default workspace.
-            if _ABSOLUTE.match(target):
-                return f"Current file: {resolve_file(target, policy, workspace, False)}"
-            if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", target):
-                raise PathDenied("Specify an exact filename.")
-            base = policy.check(workspace)
-            matches = []
-            pending = [base]
-            inspected = 0
-            while pending:
-                folder = pending.pop()
-                for child in folder.iterdir():
-                    inspected += 1
-                    if inspected > 5000:
-                        raise PathDenied("Search limit reached; specify a folder.")
-                    try:
-                        p = policy.check(child)
-                        if p.is_dir():
-                            pending.append(p)
-                        elif p.is_file() and p.name.casefold() == target.casefold():
-                            matches.append(str(p))
-                    except (OSError, PathDenied):
-                        continue
-            return "\n".join(matches) if matches else "No accessible matching file."
-        if intent == "create_folder" and re.search(r"\bfile\b", text, re.I) and not re.search(r"\b(?:folder|directory)\b", text, re.I):
-            raise PathDenied("File and folder creation are different; please specify the file.")
-        call = prepare_intent(data, policy, workspace, context)
-        result = execute(*call)
-        return str(result.get("error", result.get("result")))
+        return _run_intent(data, read_command, policy, workspace, execute, context)
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
+        if context is not None and data["intent"] in MUTATIONS:
+            context.clear()
+        return f"No action taken or request failed: {exc}"
+
+
+def run_semantic(text, classify, read_command, policy=None, workspace=None, execute=execute_tool_call, context=None):
+    """Model assistance for one grounded request; proposals never authorize actions."""
+    candidate = None
+    try:
+        if is_negated(text):
+            return "No action taken. Please clarify your request."
+        candidate = parse_intent(text, extended=True)
+        if candidate is None:
+            return "Please specify one operation and the exact file or folder you mean."
+        data = decode_intent(classify(text), text)
+        if data["intent"] == "clarify" and context is not None and candidate["intent"] in MUTATIONS:
+            context.clear()
+        return _run_intent(data, read_command, policy, workspace, execute, context)
+    except (OSError, ValueError, RuntimeError, TypeError) as exc:
+        if context is not None and candidate is not None and candidate["intent"] in MUTATIONS:
+            context.clear()
         return f"No action taken or request failed: {exc}"

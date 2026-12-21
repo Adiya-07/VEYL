@@ -26,7 +26,8 @@ from .permission_commands import handle_permission
 from .recovery import handle_recovery, cleanup_expired
 from .undo import handle_undo
 from .language import normalize_read_command, run_file_intent
-from .semantic import run_semantic, NEGATION
+from .semantic import run_semantic, run_local_intent
+from .nlu import is_negated
 from .session import SessionContext, is_context_clear
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 
@@ -127,7 +128,7 @@ def main():
             continue
 
         started = perf_counter()
-        if NEGATION.search(user_input):
+        if is_negated(user_input):
             context.clear()
             window_session.clear()
             apps.forget()
@@ -149,6 +150,8 @@ def main():
                 fast_result = run_file_intent(user_input, execute=context.execute)
             if fast_result is None:
                 fast_result = run_fast_command(user_input, execute=context.execute)
+            if fast_result is None:
+                fast_result = run_local_intent(user_input, read_command, execute=context.execute, context=context)
         except (KeyboardInterrupt, EOFError):
             context.clear()
             window_session.clear()

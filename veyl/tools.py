@@ -43,7 +43,7 @@ def search_files(directory: str, pattern: str, recursive: bool = True) -> list[s
                 continue
             if child.is_dir() and recursive:
                 pending.append(child)
-            elif child.is_file() and fnmatch.fnmatch(child.name, pattern):
+            elif child.is_file() and fnmatch.fnmatchcase(child.name.casefold(), pattern.casefold()):
                 matches.append(str(child))
     return matches
 
