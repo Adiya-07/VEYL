@@ -1,4 +1,5 @@
 """Persistent memory, consent, permissions and low-overhead retrieval."""
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -235,7 +236,7 @@ class MemoryTests(unittest.TestCase):
         fresh = self.restart()
         self.assertEqual(fresh.memory.status(), (False, 0, 0))
         fresh.remember(source)
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             self.assertEqual(db.execute("SELECT count(*) FROM entries").fetchone()[0], 0)
         self.assertTrue(source.exists())
 
@@ -278,12 +279,12 @@ class MemoryTests(unittest.TestCase):
         source = self.put("report.txt")
         self.context.remember(source)
         self.route("remember it as report")
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE entries SET identity=? WHERE kind='alias'", ('[0,0,0,0,0,0]',))
         self.assertIn("unavailable", self.route("recall report"))
         outside = self.root / "outside.txt"
         outside.write_text("outside")
-        with sqlite3.connect(self.database) as db:
+        with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("UPDATE entries SET path=?,identity=? WHERE kind='alias'",
                        (str(outside), json.dumps(file_identity(outside))))
         self.assertIn("unavailable", self.route("recall report"))
@@ -302,6 +303,21 @@ class MemoryTests(unittest.TestCase):
                 self.skipTest("No links available")
         self.assertIn("refused", self.route("memory on"))
         self.assertEqual(target.read_bytes(), b"not a VEYL database")
+
+    def test_database_connections_released_after_operations(self):
+        self.enable()
+        source = self.put("report.txt")
+        self.context.remember(source)
+        self.route("remember it as report")
+        self.route("recall report")
+        self.route("show memory")
+        self.route("memory status")
+        # Windows refuses a rename while an unclosed SQLite handle owns the
+        # database. The production store must release every connection.
+        moved = self.database.with_name("moved.sqlite3")
+        self.database.rename(moved)
+        moved.rename(self.database)
+        self.assertIn("Recalled", self.route("recall report"))
 
     def test_gui_memory_commands_and_cache_clearing(self):
         from veyl.window import VeylWindow
