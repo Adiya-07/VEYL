@@ -30,6 +30,7 @@ class SessionContext:
     def clear(self):
         self.file_choice = None
         self.language_dialogue = None
+        self.discovery_results = None
         self.document_properties = {}
         self.path = None
         self.fingerprint = None
@@ -93,6 +94,46 @@ class SessionContext:
             return f"Request refused: {exc}"
         finally:
             selected_file.reset(token)
+
+    def remember_discovery(self, result):
+        """A ranked result is a display-only list, never implicit selection."""
+        self.clear()
+        self.discovery_results = (result, monotonic() + 180)
+        self.selection_notice = ("Choose an explicit numbered discovery result first." if result.hits
+                                 else "No matching files in the last discovery.")
+
+    def select_discovery(self, text):
+        match = re.fullmatch(r"select results? (\d{1,3}(?:\s*,\s*\d{1,3})*)", text.strip(), re.I)
+        if not match:
+            return None
+        self.language_dialogue = None
+        self.file_choice = None
+        if self.discovery_results is None:
+            self.clear()
+            return "No active discovery results. Search again."
+        result, expires = self.discovery_results
+        if monotonic() > expires:
+            self.clear()
+            return "Discovery results expired. Search again."
+        indices = [int(value.strip()) - 1 for value in match[1].split(",")]
+        if len(indices) != len(set(indices)) or any(i < 0 or i >= len(result.hits) for i in indices):
+            return "Choose distinct numbers from the displayed results."
+        try:
+            policy = AccessPolicy.load()
+            entries = []
+            for i in indices:
+                hit = result.hits[i]
+                path = policy.check(hit.path)
+                if path != hit.path or _selection_identity(path) != hit.identity:
+                    raise PathDenied("A discovery result changed. Search again.")
+                entries.append((path, hit.identity))
+        except (OSError, ValueError):
+            self.clear()
+            return "A discovery result changed or is unavailable. Search again."
+        self.clear()
+        self.selection = tuple(entries)
+        self.selection_notice = ""
+        return f"{len(entries)} file(s) explicitly selected:\n" + "\n".join(str(p) for p, _ in entries)
 
     def _remember_search(self, result):
         """Store all verified results or none; never silently select a subset."""
@@ -247,6 +288,9 @@ class SessionContext:
             self.recent_files.clear()
             self.current_output = None
             return "Session context cleared."
+        selection = self.select_discovery(text)
+        if selection is not None:
+            return selection
         if self.language_dialogue is not None:
             dialogue = self.language_dialogue
             accepted = not dialogue.plan.missing and text.strip().casefold() == "accept plan"

@@ -175,6 +175,42 @@ multi-step instructions. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
 
+## Phase 3.5.1 — Contextual file discovery
+
+VEYL can discover files from descriptions instead of requiring an exact name.
+Examples:
+
+| Request | Search criteria |
+| --- | --- |
+| `find the presentation I edited yesterday` | Presentation type, yesterday's local modification time |
+| `where's my insurance hackathon PPT?` | Presentation type and topic words |
+| `find the PDF that contains my semester marks` | PDF text containing the meaningful keywords |
+| `show me videos larger than 100 MB` | Video type and minimum size |
+| `find documents about insurance in backup` | Topic and permitted folder scope |
+
+Search ranks exact filename terms above folder matches, a small local synonym
+dictionary, and document-text matches. It works without Ollama for these
+common forms; the semantic interpreter can propose more unusual discovery
+requests for review. This is lexical and metadata-based discovery, **not**
+an embedding or vector database. Contents never leave the machine and are
+not passed to the LLM.
+
+Only an approved workspace or explicit approved folder is searched. Text,
+CSV, supported Office XML and selectable PDF text are processed locally
+within strict limits. PDF parsing uses a short-lived worker. Scanned PDFs
+require OCR, which is not implemented; unsupported, malformed or encrypted
+documents and resource limits are reported as incomplete content coverage.
+Spreadsheet search covers stored text rather than formula evaluation.
+"Large" means at least 100 MiB; "recently" and "last week" use a rolling
+seven-day modification window. Last-opened history is not inferred.
+
+A discovery displays up to 30 ranked results. **No file becomes the active
+reference automatically.** Say `select result 1` or `select results 1, 3`
+to explicitly choose displayed files. Each identity and permission is checked
+again, and selection expires after three minutes. Existing exact filename
+and extension searches retain their previous behavior. Discovery does not
+change files, guess a mutation target, or replace normal confirmation.
+
 ## Multi-file session selection (Phase 2 foundation)
 
 Use `find all .pdf files` (including the dot before the extension) to search the configured workspace recursively, or use the existing explicit-path search. Then use `show those files` and `how many files` to inspect the selection. A search replaces the previous active reference and implicit undo pointer, but does not delete persistent undo records. A single search match may be referred to as "it"; multiple matches require an explicit filename for single-file operations. Directory listing preserves the selection; a subsequent write attempt or `forget that` clears it.

@@ -2,6 +2,7 @@
 from .app_commands import run_app_command
 from .archive_commands import run_archive_command
 from .conversion_commands import run_conversion_command
+from .discovery_commands import run_discovery_command
 from .fast_path import run_fast_command
 from .image_commands import run_image_command
 from .language import run_file_intent
@@ -28,6 +29,7 @@ def route_request(text, *, planner, context, apps, window_session, read_command,
             return "No action taken. Please clarify your request."
         for action in (
             lambda: run_app_command(text, apps, request_user=request_user, window_session=window_session),
+            lambda: run_discovery_command(text, context, defer_unmatched=allow_model),
             lambda: run_archive_command(text, context=context, request_user=request_user),
             lambda: run_image_command(text, context=context, request_user=request_user),
             lambda: run_media_command(text, context=context, request_user=request_user),
