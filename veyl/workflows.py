@@ -1,7 +1,7 @@
 """Reviewable, bounded multi-step workflows over existing registered tools.
 
 Planning only reads metadata. Execution is sequential; every step keeps its
-normal permission checks and confirmation. There is no automatic rollback.
+normal permission checks and confirmation. Verified changes can be reviewed for rollback; failed steps never auto-reverse.
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +17,7 @@ from .resolver import AmbiguousFile, discover, rename_target
 from .tools import TOOL_REGISTRY
 from .understanding import decode, fallback_allowed, unsafe_request
 from .validation import validate_arguments
+from .workflow_recovery import Journal, MUTATIONS, journal_message
 
 MAX_STEPS = 6
 MAX_REQUEST = 1800
@@ -326,7 +327,7 @@ class Workflow:
         lines = ["Review this workflow. No changes have been made."]
         lines += [f"{i}. {step.describe()}" for i, step in enumerate(self.steps, 1)]
         return "\n".join(lines + ["Type 'accept workflow' to start, or 'cancel'. Each write still requires confirmation.",
-                                  "VEYL stops at the first failure or cancellation. Completed actions are not automatically undone."])
+                                  "VEYL stops at the first failure or cancellation. Writes are journaled locally for reviewed rollback; nothing is automatically undone."])
 
     def run(self, context):
         state = dict(self.initial)
@@ -346,9 +347,18 @@ class Workflow:
             verify(tuple((p, p in writes) for p in state))
         except (OSError, ValueError) as exc:
             return f"Workflow stopped before step 1: {exc}. No steps ran."
+        journal = None
+        if any(step.action in MUTATIONS for step in self.steps):
+            try:
+                journal = Journal(self.steps)
+            except (OSError, ValueError) as exc:
+                return f"Workflow stopped before step 1: recovery journal unavailable ({exc}). No steps ran."
         for i, step in enumerate(self.steps, 1):
+            declined = False
             try:
                 verify(step.checks)
+                if journal is not None and step.action in MUTATIONS:
+                    journal.before(i - 1)
                 if step.action == "locate":
                     context.remember(step.output)
                     result = str(step.output)
@@ -361,6 +371,8 @@ class Workflow:
                     finally:
                         workflow_guard.reset(token)
                     if not isinstance(outcome, dict) or "error" in outcome:
+                        # Only the trusted executor's explicit decline proves no action ran.
+                        declined = isinstance(outcome, dict) and outcome.get("error") == "User declined this action."
                         raise PathDenied(outcome.get("error", "Invalid execution outcome.") if isinstance(outcome, dict) else "Invalid execution outcome.")
                     if "result" not in outcome:
                         raise PathDenied("Execution returned no verified result.")
@@ -389,6 +401,9 @@ class Workflow:
                     state[step.consume] = witness
                 if step.action in {"list_directory", "pdf_page_count"}:
                     verify(step.checks)
+                if journal is not None:
+                    journal.verified(i - 1, step, context,
+                                     state.get(step.output), outcome if step.action != "locate" else None)
                 if step.action == "list_directory":
                     detail = f"{len(result)} accessible entries"
                     if result:
@@ -399,10 +414,24 @@ class Workflow:
                     detail = str(result)
                 completed.append(f"{i}. Completed: {step.describe()}\n{detail}")
             except (KeyboardInterrupt, EOFError) as exc:
-                return self.stopped(completed, i, "Cancelled.")
+                return self.stop_with_journal(journal, completed, i, "Cancelled.")
             except Exception as exc:
-                return self.stopped(completed, i, str(exc))
-        return f"Workflow completed: {len(completed)}/{len(self.steps)} steps.\n" + "\n".join(completed)
+                return self.stop_with_journal(journal, completed, i, str(exc), declined=declined)
+        if journal is not None:
+            try:
+                journal.finish()
+            except (OSError, ValueError) as exc:
+                return f"All steps verified, but journal finalization failed: {exc}. Inspect recovery history." + journal_message(journal)
+        return f"Workflow completed: {len(completed)}/{len(self.steps)} steps.\n" + "\n".join(completed) + journal_message(journal)
+
+    def stop_with_journal(self, journal, completed, index, reason, *, declined=False):
+        notice = ""
+        if journal is not None:
+            try:
+                journal.stop(index - 1, declined=declined)
+            except (OSError, ValueError) as exc:
+                notice = f"\nRecovery journal could not be updated: {exc}. Inspect before retrying."
+        return self.stopped(completed, index, reason) + journal_message(journal) + notice
 
     def stopped(self, completed, index, reason):
         lines = [f"Workflow stopped at step {index}/{len(self.steps)}: {reason}",

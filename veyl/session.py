@@ -35,6 +35,7 @@ class SessionContext:
 
     def clear(self):
         self.workflow = None
+        self.workflow_rollback = None
         self.file_choice = None
         self.language_dialogue = None
         self.discovery_results = None
@@ -311,6 +312,12 @@ class SessionContext:
 
     def handle(self, text, show=print):
         from .workflows import handle_workflow
+        from .workflow_recovery import handle_workflow_recovery
+        if not self.workflow_running:
+            recovery_reply = handle_workflow_recovery(self, text)
+            if recovery_reply is not None:
+                self.workflow = None
+                return recovery_reply
         workflow_reply = handle_workflow(self, text)
         if workflow_reply is not None:
             return workflow_reply

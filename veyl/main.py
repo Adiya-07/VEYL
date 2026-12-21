@@ -64,6 +64,7 @@ def main():
     print(f"AI model: {planner.model} | Fast path enabled")
     print("Type recycle bin to list deleted files; restore <ID> to recover one.")
     print("Type undo list to see reversible file operations; undo <ID> to reverse one.")
+    print("Workflow recovery: workflow history, rollback last workflow.")
     print("Optional persistent file memory: memory on, memory status, recall last output.")
     context = SessionContext()
     apps = AppController()
@@ -100,6 +101,7 @@ def main():
             break
         if user_input.lower() == "history":
             context.workflow = None
+            context.workflow_rollback = None
             context.file_choice = None
             context.language_dialogue = None
             print_history()
@@ -112,6 +114,7 @@ def main():
 
         if handle_recovery(user_input):
             context.workflow = None
+            context.workflow_rollback = None
             context.file_choice = None
             context.language_dialogue = None
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:

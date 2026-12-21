@@ -176,6 +176,48 @@ supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
 
+## Phase 3.5.4 — Verified workflow recovery
+
+Accepted workflows with writes create a local recovery journal under VEYL's
+protected state directory. A journal records the planned operations, verified
+outputs and their identities, and any interrupted step. It does not store file
+contents or send the journal to Ollama. Read-only workflows do not create a
+journal. This safety history is separate from optional long-term file memory.
+
+```text
+workflow history
+rollback last workflow
+confirm rollback
+```
+
+Use `rollback workflow <ID>` to review a specific recorded workflow instead.
+The preview never changes files. `confirm rollback` is required within three
+minutes; a different request or `cancel` discards the review. Rollback runs in
+reverse order, rechecking current permissions, file identity and contents, and
+individual undo records. A created or copied file (including a new PDF export)
+goes to the recycle bin with its normal retention policy; a move or rename
+returns to its original unoccupied path; a created folder is removed only
+when empty. Read-only steps need no reversal. The original copy source must
+still match its recorded identity and content.
+
+Completed workflows and verified prefixes of explicitly declined or safely
+stopped workflows are eligible. Recovery is **not transactional**: a conflict
+stops at the affected step, and earlier reversals may already have completed.
+Review again after resolving a conflict. An interrupted write or rollback
+with uncertain effects requires manual inspection; VEYL never guesses whether
+a pending action completed. In-flight writes, individual undo and rollback
+records are kept consistent conservatively; a process crash may require manual
+inspection of both records. Cross-volume rollback and overwriting an existing
+file are refused.
+
+History displays at most the latest 20 journals without hashing files.
+Journaling reuses existing verified fingerprints rather than rereading file
+contents, and rollback rejects stale metadata before performing SHA-256
+verification. All of these commands use local Python without Ollama calls.
+The journal uses durable writes around mutations, which add a small local disk
+cost. It is a recovery history, not a backup of file contents. Older journal
+IDs can still be reviewed explicitly.
+
 ## Phase 3.5.3 — Persistent file memory and faster repeated interpretation
 
 Memory is **off by default**. The CLI and desktop share the local state store;
@@ -277,7 +319,7 @@ confirmation. Earlier outputs are verified again before dependent steps.
 The first declined, failed, or unverifiable step stops all subsequent steps.
 Completed changes remain, and individual undo IDs are returned where available.
 The engine is not a transaction, and a partially completed step may require
-inspection before retrying. Workflow-level rollback is not implemented.
+inspection before retrying. For supported write workflows, use the journal and reviewed rollback below.
 
 This initial workflow scope covers exact file location, folder listing,
 folder/file creation, copy, move, rename, blank PDF creation, PDF page
@@ -401,6 +443,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | ollama_planner.py, semantic.py | Local model intent extraction, validation and resolution |
 | session.py | Verified short-term file context |
 | workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
+| workflow_recovery.py | Local workflow journal, explicit rollback review and conservative reverse execution |
 | memory.py | Opt-in persistent file labels, recent observations and verified local recall |
 | validation.py, path_policy.py | Argument and filesystem authorization |
 | permissions.py, permission_commands.py | Risk tiers and direct user permission management |
