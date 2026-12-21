@@ -1,4 +1,7 @@
 """Shared terminal/desktop routing; the model is used only after local parsing."""
+from time import perf_counter
+
+from .performance import PerformanceStats
 from .app_commands import run_app_command
 from .archive_commands import run_archive_command
 from .conversion_commands import run_conversion_command
@@ -17,6 +20,35 @@ from .workflows import offer_workflow
 
 def route_request(text, *, planner, context, apps, window_session, read_command,
                   request_user=None, choose_save=None, allow_model=True):
+    stats = getattr(planner, "performance", None)
+    if isinstance(stats, PerformanceStats) and allow_model:
+        command = " ".join(text.casefold().split()).rstrip(".!")
+        if command in {"performance", "performance status", "show performance"}:
+            return stats.describe(planner.settings)
+        if command == "performance reset":
+            stats.reset()
+            return "Performance counters reset."
+        if command in {"warm up model", "warm up ollama"}:
+            try:
+                return planner.warm_up()
+            except Exception as exc:
+                return f"Model warm-up unavailable: {exc}"
+        started, before = perf_counter(), stats.inference_calls
+        try:
+            return _route_request(text, planner=planner, context=context, apps=apps,
+                                  window_session=window_session, read_command=read_command,
+                                  request_user=request_user, choose_save=choose_save,
+                                  allow_model=allow_model)
+        finally:
+            stats.route_result(perf_counter() - started, stats.inference_calls > before)
+    return _route_request(text, planner=planner, context=context, apps=apps,
+                          window_session=window_session, read_command=read_command,
+                          request_user=request_user, choose_save=choose_save,
+                          allow_model=allow_model)
+
+
+def _route_request(text, *, planner, context, apps, window_session, read_command,
+                   request_user=None, choose_save=None, allow_model=True):
     def route(request, model_allowed):
         return route_request(request, planner=planner, context=context, apps=apps,
                              window_session=window_session, read_command=read_command,

@@ -1,0 +1,198 @@
+"""Reproducible, disposable local performance benchmark (no model by default).
+
+Run python -m veyl.benchmark; add --live to test the configured Ollama model.
+Neither mode executes model-proposed actions or reads user files.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+from statistics import median
+import sys
+import tempfile
+from time import perf_counter
+
+from .discovery import SearchQuery, discover as ranked_discover
+from .path_policy import AccessPolicy
+from .resolver import discover as filename_discover
+from .understanding import model_prompt
+
+
+def peak_process_memory():
+    """Peak resident/working-set bytes for this Python process, not Ollama."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class Counters(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                    (name, ctypes.c_size_t) for name in (
+                        "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                        "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                        "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+
+            counters = Counters()
+            counters.cb = ctypes.sizeof(counters)
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            kernel.GetCurrentProcess.restype = wintypes.HANDLE
+            psapi.GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+            psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+            if psapi.GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+                return int(counters.PeakWorkingSetSize)
+            return None
+        import resource
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        if sys.platform == "darwin":
+            return int(peak)
+        if sys.platform.startswith("linux"):
+            return int(peak * 1024)
+    except (ImportError, OSError, AttributeError, ValueError):
+        pass
+    return None
+
+
+def _timings(call, rounds):
+    results = []
+    for _ in range(rounds):
+        start = perf_counter()
+        call()
+        results.append(round((perf_counter() - start) * 1000, 3))
+    return {"median_ms": round(median(results), 3), "samples_ms": results}
+
+
+def local_benchmark(files=600, rounds=3):
+    if not 20 <= files <= 4000 or not 1 <= rounds <= 10:
+        raise ValueError("Use 20–4000 files and 1–10 rounds.")
+    with tempfile.TemporaryDirectory(prefix="veyl-benchmark-", dir=Path.home()) as temporary:
+        root = Path(temporary).resolve()
+        for i in range(10):
+            (root / f"folder{i}").mkdir()
+        for i in range(files):
+            suffix = ".txt" if i % 10 == 0 else ".dat"
+            (root / f"folder{i % 10}" / f"sample{i:04d}{suffix}").write_text("synthetic benchmark\n")
+        target = root / "folder9" / "report-final.txt"
+        target.write_text("synthetic target\n")
+        policy = AccessPolicy({str(root): "read_only"})
+
+        def exact():
+            matches, _ = filename_discover("report-final", policy, root)
+            if matches != [target]:
+                raise AssertionError("Exact lookup returned unexpected files.")
+
+        def typo():
+            matches, similar = filename_discover("repor-final", policy, root)
+            if matches or target not in similar:
+                raise AssertionError("Fuzzy lookup lost the expected suggestion.")
+
+        def typed():
+            result = ranked_discover(SearchQuery(kind="txt"), policy, root)
+            if result.limited or result.total != (files + 9) // 10 + 1:
+                raise AssertionError("Typed discovery returned an incomplete result.")
+
+        result = {"fixture_files": files + 1, "rounds": rounds,
+                  "exact_filename": _timings(exact, rounds),
+                  "fuzzy_filename": _timings(typo, rounds),
+                  "typed_discovery": _timings(typed, rounds),
+                  "prompt_characters": len(model_prompt())}
+    result["python_peak_working_set_bytes"] = peak_process_memory()
+    return result
+
+
+def model_residency(model, list_running):
+    """Only report the configured model, never other users' running models."""
+    def field(record, key):
+        return record.get(key) if isinstance(record, dict) else getattr(record, key, None)
+
+    def tagged(name):
+        if not isinstance(name, str):
+            return None
+        return name if ":" in name.rsplit("/", 1)[-1] else name + ":latest"
+
+    try:
+        running = field(list_running(), "models") or ()
+        for item in running:
+            if tagged(model) not in {tagged(field(item, "model")), tagged(field(item, "name"))}:
+                continue
+            result = {}
+            for key in ("size", "size_vram", "context_length"):
+                value = field(item, key)
+                if type(value) is int and value >= 0:
+                    result[key] = value
+            return {"status": "loaded", **result}
+        return {"status": "not_loaded"}
+    except Exception as exc:
+        return {"status": "unavailable", "error": type(exc).__name__}
+
+
+def live_benchmark():
+    """Explicitly send only synthetic phrases and validate model proposals."""
+    from .ollama_planner import OllamaPlanner
+    from .understanding import decode
+
+    planner = OllamaPlanner()
+    cases = (
+        ("report needs a new name final", "rename", {"source": "report", "name": "final"}),
+        ("I would prefer a smaller version of vacation.mp4", "compress", {"source": "vacation.mp4"}),
+        ("I want the second page of report turned a quarter turn to the left",
+         "pdf_rotate", {"source": "report", "page": "second", "angle": "quarter turn", "direction": "left"}),
+        ("look for documents about insurance", "discover_files", {"kind": "documents", "query": "insurance"}),
+        ("I need photo.png as a jpg", "convert", {"source": "photo.png", "format": "jpg"}),
+        ("I need a new empty file named notes.txt", "create_file", {"name": "notes.txt"}),
+        ("put report.txt inside Backup", "move", {"source": "report.txt", "folder": "Backup"}),
+        ("bring up Calculator", "open_app", {"app": "Calculator"}),
+    )
+    results = []
+    for text, expected_intent, expected_slots in cases:
+        row = {"expected_intent": expected_intent}
+        try:
+            start = perf_counter()
+            raw = planner.understand(text)
+            row["first_ms"] = round((perf_counter() - start) * 1000, 3)
+            plan = decode(raw, text)
+            raw_slots = json.loads(raw).get("slots", {})
+            row["expected_plan"] = (plan is not None and plan.intent == expected_intent
+                                    and all(raw_slots.get(key) == value for key, value in expected_slots.items()))
+            # A second call may use a grounded exact-interpretation cache hit.
+            before = planner.performance.cache_hits
+            start = perf_counter()
+            planner.understand(text)
+            row["repeat_ms"] = round((perf_counter() - start) * 1000, 3)
+            row["cache_hit"] = planner.performance.cache_hits > before
+        except Exception as exc:
+            row["error"] = type(exc).__name__
+            row["expected_plan"] = False
+        results.append(row)
+    try:
+        from ollama import ps
+        residency = model_residency(planner.model, ps)
+    except ImportError:
+        residency = {"status": "unavailable", "error": "ImportError"}
+    return {"model": planner.model, "expected_plans": sum(row["expected_plan"] for row in results),
+            "total_cases": len(results), "model_residency": residency,
+            "prompt_profile": "compact" if planner.settings.compact_prompt else "full",
+            "prompt_characters": len(model_prompt(planner.settings.compact_prompt)), "cases": results,
+            "metrics": planner.performance.describe(planner.settings),
+            "model_timing_samples": list(planner.performance.model_samples),
+            "note": "First call is not guaranteed cold. Residency is Ollama-reported model size/VRAM, "
+                    "not total server RSS or physical memory use on an integrated GPU."}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--files", type=int, default=600)
+    parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--live", action="store_true", help="Also call the local model on synthetic test prompts.")
+    args = parser.parse_args(argv)
+    if not 20 <= args.files <= 4000 or not 1 <= args.rounds <= 10:
+        parser.error("Use 20–4000 files and 1–10 rounds.")
+    data = {"local": local_benchmark(args.files, args.rounds)}
+    if args.live:
+        data["ollama"] = live_benchmark()
+    print(json.dumps(data, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -341,6 +341,9 @@ def discover(query, policy=None, workspace=None, *, now=None):
     start, end = modified_window(query.modified, now) if query.modified else (float("-inf"), float("inf"))
     min_bytes = minimum_size(query.min_size) if query.min_size else 0
     topic_terms, required = _terms(query.query), _terms(query.contains)
+    # Precompute static lexical work once per query rather than per file.
+    alternatives = {term: _alternatives(term) for term in topic_terms}
+    root_tokens = set(_terms(root.name))
     deadline = monotonic() + MAX_SECONDS
     queue = [root]
     scanned = read_count = read_bytes = skipped = 0
@@ -352,6 +355,7 @@ def discover(query, policy=None, workspace=None, *, now=None):
             break
         try:
             directory = policy.check(queue.pop())
+            folder_tokens = set(_terms(str(directory.relative_to(root)))) | root_tokens
             with os.scandir(directory) as entries:
                 for entry in entries:
                     if scanned >= MAX_ENTRIES or monotonic() >= deadline:
@@ -359,10 +363,18 @@ def discover(query, policy=None, workspace=None, *, now=None):
                         break
                     scanned += 1
                     try:
-                        path = policy.check(entry.path)
-                        if path.is_dir():
-                            queue.append(path)
+                        if entry.is_dir(follow_symlinks=False):
+                            path = policy.check(entry.path)
+                            if path.is_dir():
+                                queue.append(path)
                             continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        # Types that cannot match need no expensive path
+                        # resolution. Every possible hit still gets checked.
+                        if suffixes is not None and Path(entry.name).suffix.casefold() not in suffixes:
+                            continue
+                        path = policy.check(entry.path)
                         if not path.is_file() or (suffixes is not None and path.suffix.casefold() not in suffixes):
                             continue
                         identity = file_identity(path)
@@ -370,10 +382,10 @@ def discover(query, policy=None, workspace=None, *, now=None):
                         if not start <= modified < end or identity[2] < min_bytes:
                             continue
                         name_tokens = set(_terms(path.stem))
-                        path_tokens = set(_terms(str(path.relative_to(root).parent))) | set(_terms(root.name)) | name_tokens
+                        path_tokens = folder_tokens | name_tokens
                         # A topic may match the filename, its folder, or local
                         # document text. Explicit contains always reads content.
-                        missing = [t for t in topic_terms if not (_alternatives(t) & path_tokens)]
+                        missing = [t for t in topic_terms if not (alternatives[t] & path_tokens)]
                         body = set()
                         needs_content = bool(required or missing)
                         if needs_content:
@@ -404,7 +416,8 @@ def discover(query, policy=None, workspace=None, *, now=None):
                                 continue
                         if any(t not in body for t in required):
                             continue
-                        if any(not (_alternatives(t) & (path_tokens | body)) for t in topic_terms):
+                        combined = path_tokens | body
+                        if any(not (alternatives[t] & combined) for t in topic_terms):
                             continue
                         if file_identity(policy.check(path)) != identity:
                             continue
@@ -412,17 +425,17 @@ def discover(query, policy=None, workspace=None, *, now=None):
                         for term in topic_terms:
                             if term in name_tokens:
                                 score += 12
-                            elif _alternatives(term) & name_tokens:
+                            elif alternatives[term] & name_tokens:
                                 score += 8
                             elif term in path_tokens:
                                 score += 6
-                            elif _alternatives(term) & path_tokens:
+                            elif alternatives[term] & path_tokens:
                                 score += 4
                             elif term in body:
                                 score += 3
-                            elif _alternatives(term) & body:
+                            elif alternatives[term] & body:
                                 score += 1
-                        if topic_terms and any(_alternatives(t) & path_tokens for t in topic_terms):
+                        if topic_terms and any(alternatives[t] & path_tokens for t in topic_terms):
                             reasons.append("name/folder topic match")
                         if needs_content:
                             reasons.append("local document text match")

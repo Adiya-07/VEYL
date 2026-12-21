@@ -37,8 +37,12 @@ def discover(value, policy, workspace, limit=5000):
     with_suffix = bool(Path(value).suffix)
     key = value.casefold()
     queue = [root]
-    matches, similar = [], []
+    matches, candidates = [], []
     visited = 0
+    # DirEntry type information is only a cheap prefilter; all directories
+    # we traverse and every file we return still pass full policy checks.
+    # Never cache a directory listing across requests: another matching
+    # stem may appear at any time, and permissions can change.
     while queue:
         directory = policy.check(queue.pop())
         with os.scandir(directory) as entries:
@@ -47,25 +51,45 @@ def discover(value, policy, workspace, limit=5000):
                 if visited > limit:
                     raise PathDenied("Search limit reached. Specify a narrower path.")
                 try:
-                    candidate = policy.check(entry.path)
+                    if entry.is_dir(follow_symlinks=False):
+                        candidate = policy.check(entry.path)
+                        if candidate.is_dir() and not explicit:
+                            queue.append(candidate)
+                        continue
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    name = entry.name.casefold()
+                    stem = Path(entry.name).stem.casefold()
+                    if name == key or (not with_suffix and stem == key):
+                        candidate = policy.check(entry.path)
+                        if candidate.is_file():
+                            matches.append(candidate)
+                    elif not matches:
+                        candidates.append((entry.path, name, stem))
                 except PathDenied:
                     continue
-                if candidate.is_dir():
-                    if not explicit:
-                        queue.append(candidate)
-                elif candidate.is_file():
-                    name = candidate.name.casefold()
-                    stem = candidate.stem.casefold()
-                    if name == key or (not with_suffix and stem == key):
-                        matches.append(candidate)
-                    else:
-                        score = max(SequenceMatcher(None, name, key).ratio(),
-                                    SequenceMatcher(None, stem, key).ratio())
-                        if score >= .65:
-                            similar.append((score, candidate))
     order = lambda p: (str(p).casefold(), str(p))
-    return sorted(matches, key=order), [p for _, p in sorted(
-        similar, key=lambda item: (-item[0], order(item[1])))[:5]]
+    if matches:
+        # Fuzzy suggestions are only used when no exact match exists.
+        return sorted(matches, key=order), []
+    similar = []
+    for path, name, stem in candidates:
+        # Both quick ratios are upper bounds; only compute the expensive
+        # exact similarity for plausible candidates.
+        scores = []
+        for value in (name, stem):
+            matcher = SequenceMatcher(None, value, key)
+            if matcher.real_quick_ratio() >= .65 and matcher.quick_ratio() >= .65:
+                scores.append(matcher.ratio())
+        score = max(scores, default=0)
+        if score >= .65:
+            try:
+                candidate = policy.check(path)
+                if candidate.is_file():
+                    similar.append((score, candidate))
+            except PathDenied:
+                continue
+    return [], [p for _, p in sorted(similar, key=lambda item: (-item[0], order(item[1])))[:5]]
 
 
 def resolve_unique(value, policy, workspace, write=False):
