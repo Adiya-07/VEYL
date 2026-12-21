@@ -42,7 +42,7 @@ class VeylWindow:
         self.entry.bind("<Return>", lambda _: self.submit())
         self.entry.focus_set()
         ttk.Button(command_row, text="Run", command=self.submit).pack(side="left", padx=(8, 0))
-        ttk.Label(panel, text="Try find all .pdf files, then merge those PDFs.").pack(anchor="w")
+        ttk.Label(panel, text="Try create a folder called Backup, then copy notes.txt into it.").pack(anchor="w")
         results = ttk.Frame(panel)
         results.pack(fill="both", expand=True, pady=(12, 14))
         self.results = tk.Text(results, height=9, wrap="word", state="disabled", font=("Segoe UI", 10))

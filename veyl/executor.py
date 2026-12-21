@@ -6,18 +6,31 @@ for the history/undo view.
 
 import json
 from datetime import datetime
+from contextvars import ContextVar
 from pathlib import Path
 from threading import Lock
 
 from .tools import TOOL_REGISTRY
 from .undo import capture_before, record_success
-from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path, file_identity
+from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path, file_identity, path_witness
 from .state import STATE_DIR
 from .validation import ArgumentValidationError, validate_arguments
 from .permissions import confirm, PermissionDenied, RiskTier, describe_plan
 
 LOG_PATH = STATE_DIR / "history.jsonl"
 _TOOL_LOCK = Lock()
+# Trusted workflow preconditions, scoped to one executor invocation.
+workflow_guard = ContextVar("workflow_guard", default=None)
+_PATH_OUTPUT_TOOLS = {"create_folder", "create_file", "move_file", "copy_file",
+                      "rename_file", "pdf_create", "pdf_rotate", "pdf_remove",
+                      "pdf_extract", "pdf_insert"}
+
+
+def _check_workflow():
+    guard = workflow_guard.get()
+    if guard is not None:
+        guard()
+
 
 
 def _log(entry: dict) -> None:
@@ -67,6 +80,7 @@ def _execute_tool_call(name, args, request_user):
     identity = None
     try:
         args = prepare_paths(name, args, AccessPolicy.load())
+        _check_workflow()
         if tier in {RiskTier.REVERSIBLE_WRITE, RiskTier.DESTRUCTIVE}:
             source = args.get("source") or (args["path"] if name == "delete_file" else None)
             if source is not None:
@@ -112,10 +126,23 @@ def _execute_tool_call(name, args, request_user):
     try:
         # Recheck after waiting for user confirmation.
         args = prepare_paths(name, args, AccessPolicy.load())
+        _check_workflow()
         if source is not None and file_identity(source) != identity:
             raise PathDenied("Source changed after approval; select it again.")
         snapshot = capture_before(name, args)
         result = entry["fn"](**args)
+        structured = {"output_path": result} if name in _PATH_OUTPUT_TOOLS and isinstance(result, str) else {}
+        if workflow_guard.get() is not None and structured:
+            try:
+                witness = path_witness(result, AccessPolicy.load())
+                expected_kind = "folder" if name == "create_folder" else "file"
+                if witness[0] != expected_kind:
+                    raise PathDenied("Expected output is unavailable.")
+                structured["output_witness"] = witness
+            except (OSError, ValueError):
+                # Finish normal history/undo handling even if the workflow
+                # cannot safely use the output. The caller will stop.
+                pass
         undo_id = None
         undo_warning = None
         if snapshot is not None:
@@ -132,10 +159,10 @@ def _execute_tool_call(name, args, request_user):
             "undo_warning": undo_warning,
         })
         if undo_id:
-            return {"result": f"{result}\nUndo ID: {undo_id}", "undo_id": undo_id}
+            return {"result": f"{result}\nUndo ID: {undo_id}", "undo_id": undo_id, **structured}
         if undo_warning:
-            return {"result": f"{result}\n{undo_warning}"}
-        return {"result": result}
+            return {"result": f"{result}\n{undo_warning}", **structured}
+        return {"result": result, **structured}
     except Exception as e:
         _log({
             "timestamp": datetime.now().isoformat(),

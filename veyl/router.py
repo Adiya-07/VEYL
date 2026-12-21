@@ -12,6 +12,7 @@ from .semantic import run_local_intent
 from .understanding import propose, unsafe_request
 from .nlu import is_negated
 from .routing_types import NEEDS_UNDERSTANDING
+from .workflows import offer_workflow
 
 
 def route_request(text, *, planner, context, apps, window_session, read_command,
@@ -27,6 +28,9 @@ def route_request(text, *, planner, context, apps, window_session, read_command,
     try:
         if is_negated(text) or unsafe_request(text):
             return "No action taken. Please clarify your request."
+        workflow = offer_workflow(text, context, planner.understand if allow_model else None)
+        if workflow is not None:
+            return workflow
         for action in (
             lambda: run_app_command(text, apps, request_user=request_user, window_session=window_session),
             lambda: run_discovery_command(text, context, defer_unmatched=allow_model),

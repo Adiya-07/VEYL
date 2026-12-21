@@ -24,10 +24,12 @@ class SessionContext:
     def __init__(self, executor=None):
         self.current_output = None
         self.recent_files = []
+        self.workflow_running = False
         self.executor = execute_tool_call if executor is None else executor
         self.clear()
 
     def clear(self):
+        self.workflow = None
         self.file_choice = None
         self.language_dialogue = None
         self.discovery_results = None
@@ -281,6 +283,10 @@ class SessionContext:
             raise
 
     def handle(self, text, show=print):
+        from .workflows import handle_workflow
+        workflow_reply = handle_workflow(self, text)
+        if workflow_reply is not None:
+            return workflow_reply
         raw = " ".join(text.lower().split())
         command = raw.rstrip("?! .")
         if is_context_clear(text):

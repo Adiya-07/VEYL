@@ -125,7 +125,7 @@ Common conversational commands use a deterministic local parser before the gener
 
 Names of existing files do not need an extension. VEYL searches the approved workspace for exact case-insensitive names or stems, including subfolders. For example, `rename report to final` resolves `report.pdf` if it is the only match and preserves the original extension as `final.pdf`. If there is also a `report.txt`, VEYL lists the matches and waits for a reply such as `PDF`, `the txt one`, a numbered choice, or an exact path. Two PDFs with the same name still require a number or exact path. Choices expire after three minutes; cancel or a new command abandons the old selection. A selection never replaces the separate confirmation for a write or destructive operation. Typographical suggestions never execute automatically.
 
-Polite wrappers, passive requests (e.g. `I need report moved to backup`), and extra spaces outside quotes are accepted. Unquoted multiword names are accepted for common file operations when grammatical roles are clear, e.g. `rename annual report to final report`. Quote names containing delimiters, conjunctions or operation words, and quote names with spaces in specialized document/media commands. Ambiguous, conditional, negated, compound, and informational mutation requests are refused. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; multi-input PDF merges require exact paths if any input is ambiguous. Model-assisted commands use the same permission and confirmation gates.
+Polite wrappers, passive requests (e.g. `I need report moved to backup`), and extra spaces outside quotes are accepted. Unquoted multiword names are accepted for common file operations when grammatical roles are clear, e.g. `rename annual report to final report`. Quote names containing delimiters, conjunctions or operation words, and quote names with spaces in specialized document/media commands. Ambiguous, conditional, negated, and informational mutation requests are refused; supported compound requests use the workflow planner described below. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; multi-input PDF merges require exact paths if any input is ambiguous. Model-assisted commands use the same permission and confirmation gates.
 
 ## High-level language understanding
 
@@ -171,9 +171,54 @@ VEYL: [resolve the file and request normal action confirmation]
 This layer improves paraphrase recognition and bounded conversational context;
 it is not an unrestricted autonomous planning agent. It does not infer missing
 destinations, authorize actions, execute shell commands, or run arbitrary
-multi-step instructions. The actual interpretation quality depends on the
+multi-step instructions. The bounded workflow engine below can combine
+supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
+
+## Phase 3.5.2 — Reviewable multi-step workflows
+
+A single request can contain two to six ordered steps, separated by `then`,
+`and then`, `after that`, or `and` before another action. The local parser
+handles clear clauses without Ollama; less common supported clauses may use
+the existing grounded semantic interpreter. Review the **resolved paths and
+ordered steps** before execution.
+
+```text
+create a folder called Backup, then copy report into it, then rename it to final
+accept workflow
+```
+
+VEYL resolves each explicit filename or extensionless stem, simulates planned
+outputs and checks for collisions and missing dependencies before any write.
+A duplicate filename requires repeating the workflow with an exact name or
+path. The preview expires in three minutes. Cancel or enter a different request
+to discard it. `accept workflow` starts the plan but **does not approve any
+individual writes**; each still requires the existing action confirmation.
+
+Examples for disposable files in an approved workspace:
+
+| Workflow | Result |
+| --- | --- |
+| `create a file called draft.txt then rename it to final` | Creates and renames one empty file |
+| `find report then copy it to Backup then rename it to final` | Locates one unique report, copies it, then renames the copy |
+| `create a folder called Notes then create notes.txt in Notes` | Creates a folder and an empty file within it |
+| `create a PDF called form with 3 blank pages then rotate page 2 of it by 90 degrees save as turned.pdf then how many pages are in it` | Creates a blank PDF, exports a rotated copy and counts that copy's pages |
+
+Each step uses structured executor results, not generated prose. Pending paths,
+permissions, and file identity are checked before starting and around each
+confirmation. Earlier outputs are verified again before dependent steps.
+The first declined, failed, or unverifiable step stops all subsequent steps.
+Completed changes remain, and individual undo IDs are returned where available.
+The engine is not a transaction, and a partially completed step may require
+inspection before retrying. Workflow-level rollback is not implemented.
+
+This initial workflow scope covers exact file location, folder listing,
+folder/file creation, copy, move, rename, blank PDF creation, PDF page
+counting, rotation and extraction into a named new copy. There is no bulk
+mutation, destructive workflow step, automatic selection from ranked search,
+conditional branch, scheduling, arbitrary application automation or shell
+execution. Other existing operations remain available as individual commands.
 
 ## Phase 3.5.1 — Contextual file discovery
 
@@ -289,6 +334,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | fast_path.py, language.py | Deterministic parsing and aliases |
 | ollama_planner.py, semantic.py | Local model intent extraction, validation and resolution |
 | session.py | Verified short-term file context |
+| workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
 | validation.py, path_policy.py | Argument and filesystem authorization |
 | permissions.py, permission_commands.py | Risk tiers and direct user permission management |
 | executor.py, tools.py, registry.py | Shared execution, frontend approval adapter and explicitly grouped whitelisted operations |
@@ -298,7 +344,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 
 ## Verification
 
-Phase 3.10 was merged in [PR #15](https://github.com/Adiya-07/VEYL/pull/15). The final [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/49327946777) passed on Windows and Ubuntu. Subsequent refinement changes require a fresh regression run.
+Phase 3.5.1 was merged in [PR #18](https://github.com/Adiya-07/VEYL/pull/18). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50827621619) passed on Windows and Ubuntu. Subsequent workflow changes require a fresh regression run.
 
 ```bash
 python -m unittest discover -s tests -v
@@ -320,7 +366,7 @@ These are manual checks, not reported as passed by the automated suite.
 ## Known limitations
 
 - Application-level protection, not an operating-system sandbox. Concurrent filesystem changes can still race validation. Use a dedicated workspace, avoid broad sensitive grants and keep independent backups.
-- Local model interpretation is imperfect; the current semantic route handles one operation per request, not general multi-step planning.
+- Local model interpretation is imperfect; workflows support a bounded ordered subset of filesystem and PDF operations, not general autonomous planning.
 - Fingerprinting large files adds overhead. The journal is not a transactional filesystem. An interrupted operation may require manual recovery.
 - Cross-volume move and recovery are unsupported. Session awareness and file selections are intentionally bounded; long-term memory is not implemented.
 - History logging is best-effort and reports failures; direct commands do not all use the shared executor.
