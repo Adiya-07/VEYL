@@ -11,22 +11,14 @@ Operations use the permission/confirmation layer; raw shell execution is not sup
 
 import sys
 from time import perf_counter, monotonic
-from .fast_path import run_fast_command
-from .conversion_commands import run_conversion_command
-from .image_commands import run_image_command
-from .media_commands import run_media_command
-from .archive_commands import run_archive_command
 from .apps import AppController
-from .app_commands import run_app_command
 from .window_session import WindowSession
-from .pdf_commands import run_pdf_command
 from .ollama_planner import OllamaPlanner
 from .executor import execute_tool_call, print_history
 from .permission_commands import handle_permission
 from .recovery import handle_recovery, cleanup_expired
 from .undo import handle_undo
-from .language import normalize_read_command, run_file_intent
-from .semantic import run_semantic, run_local_intent
+from .language import normalize_read_command
 from .nlu import is_negated
 from .session import SessionContext, is_context_clear
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
@@ -82,26 +74,10 @@ def main():
 
 
     def route(text):
-        previous = getattr(context, "resume_route", None)
-        context.resume_route = lambda: route(text)
-        try:
-            for action in (
-                lambda: run_app_command(text, apps, classify=planner.classify_app, window_session=window_session),
-                lambda: run_archive_command(text, context=context),
-                lambda: run_image_command(text, context=context),
-                lambda: run_media_command(text, context=context),
-                lambda: run_conversion_command(text, context=context, classify=planner.classify_conversion),
-                lambda: run_pdf_command(text, context.execute, context=context, classify=planner.classify_pdf, choose_save=choose_pdf_save),
-                lambda: run_file_intent(text, execute=context.execute, context=context),
-                lambda: run_fast_command(text, execute=context.execute),
-                lambda: run_local_intent(text, read_command, execute=context.execute, context=context),
-            ):
-                result = action()
-                if result is not None:
-                    return result
-            return run_semantic(text, planner.classify, read_command, execute=context.execute, context=context)
-        finally:
-            context.resume_route = previous
+        from .router import route_request
+        return route_request(text, planner=planner, context=context, apps=apps,
+                             window_session=window_session, read_command=read_command,
+                             choose_save=choose_pdf_save)
 
     while True:
         try:
@@ -122,6 +98,7 @@ def main():
             break
         if user_input.lower() == "history":
             context.file_choice = None
+            context.language_dialogue = None
             print_history()
             continue
 
@@ -132,6 +109,7 @@ def main():
 
         if handle_recovery(user_input):
             context.file_choice = None
+            context.language_dialogue = None
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:
                 context.clear()
                 window_session.clear()

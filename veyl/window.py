@@ -4,23 +4,15 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .executor import execute_tool_call
-from .fast_path import run_fast_command
-from .conversion_commands import run_conversion_command
-from .image_commands import run_image_command
-from .media_commands import run_media_command
-from .archive_commands import run_archive_command
 from .apps import AppController
-from .app_commands import run_app_command
 from .window_session import WindowSession
-from .language import normalize_read_command, run_file_intent
+from .language import normalize_read_command
 from .merge_window import MergeWindow
 from .page_editor_window import PageEditorWindow
 from .path_policy import DEFAULT_WORKSPACE
-from .pdf_commands import run_pdf_command
 from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input
 from .permissions import RiskTier
-from .semantic import run_semantic, run_local_intent
 from .nlu import is_negated
 from .session import SessionContext, is_context_clear
 from .split_window import SplitWindow
@@ -167,31 +159,10 @@ class VeylWindow:
         return self.route(text, terminal_only)
 
     def route(self, text, terminal_only):
-        previous = getattr(self.context, "resume_route", None)
-        self.context.resume_route = lambda: self.route(text, terminal_only)
-        try:
-            return self._route(text, terminal_only)
-        finally:
-            self.context.resume_route = previous
-
-    def _route(self, text, terminal_only):
-        for action in (
-            lambda: run_app_command(text, self.apps, request_user=self.confirm, classify=self.planner.classify_app, window_session=self.window_session),
-            lambda: run_archive_command(text, context=self.context, request_user=self.confirm),
-            lambda: run_image_command(text, context=self.context, request_user=self.confirm),
-            lambda: run_media_command(text, context=self.context, request_user=self.confirm),
-            lambda: run_conversion_command(text, context=self.context, request_user=self.confirm,
-                                           classify=self.classify_conversion),
-            lambda: run_pdf_command(text, self.context.execute, context=self.context, request_user=self.confirm, classify=self.planner.classify_pdf),
-            lambda: run_file_intent(text, execute=self.context.execute, context=self.context),
-            lambda: run_fast_command(text, execute=self.context.execute),
-            lambda: run_local_intent(text, terminal_only, execute=self.context.execute, context=self.context),
-        ):
-            result = action()
-            if result is not None:
-                return str(result)
-        return run_semantic(text, self.planner.classify, terminal_only,
-                            execute=self.context.execute, context=self.context)
+        from .router import route_request
+        return route_request(text, planner=self.planner, context=self.context, apps=self.apps,
+                             window_session=self.window_session, read_command=terminal_only,
+                             request_user=self.confirm)
 
     def submit(self):
         text = self.entry.get().strip()

@@ -29,6 +29,7 @@ class SessionContext:
 
     def clear(self):
         self.file_choice = None
+        self.language_dialogue = None
         self.document_properties = {}
         self.path = None
         self.fingerprint = None
@@ -246,6 +247,19 @@ class SessionContext:
             self.recent_files.clear()
             self.current_output = None
             return "Session context cleared."
+        if self.language_dialogue is not None:
+            dialogue = self.language_dialogue
+            accepted = not dialogue.plan.missing and text.strip().casefold() == "accept plan"
+            reply, done = dialogue.handle(text)
+            if done:
+                self.language_dialogue = None
+                if accepted and reply is None:
+                    try:
+                        return dialogue.dispatch(dialogue.plan.command())
+                    except (OSError, ValueError, RuntimeError, TypeError) as exc:
+                        return f"Request refused: {exc}"
+            if reply is not None:
+                return reply
         choice = self.handle_file_choice(text)
         if choice is not None:
             return choice

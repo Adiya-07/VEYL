@@ -92,6 +92,10 @@ class OllamaPlanner:
         except Exception as exc:
             raise ValueError("Local AI unavailable; try an explicit app command.") from exc
 
+    def understand(self, text):
+        from .understanding import model_prompt
+        return self._classify(text, model_prompt())
+
     def classify(self, text):
         return self._classify(text, PROMPT)
 
@@ -99,7 +103,7 @@ class OllamaPlanner:
         response = _chat(model=self.model,
                                messages=[{"role": "system", "content": prompt},
                                          {"role": "user", "content": text}],
-                               format="json", options={"temperature": 0, "num_ctx": 2048, "num_predict": 200},
+                               format="json", options={"temperature": 0, "num_ctx": 4096, "num_predict": 350},
                                keep_alive="5m")
         return response["message"]["content"]
 

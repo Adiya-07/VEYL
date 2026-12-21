@@ -1,0 +1,50 @@
+"""Shared terminal/desktop routing; the model is used only after local parsing."""
+from .app_commands import run_app_command
+from .archive_commands import run_archive_command
+from .conversion_commands import run_conversion_command
+from .fast_path import run_fast_command
+from .image_commands import run_image_command
+from .language import run_file_intent
+from .media_commands import run_media_command
+from .pdf_commands import run_pdf_command
+from .semantic import run_local_intent
+from .understanding import propose, unsafe_request
+from .nlu import is_negated
+from .routing_types import NEEDS_UNDERSTANDING
+
+
+def route_request(text, *, planner, context, apps, window_session, read_command,
+                  request_user=None, choose_save=None, allow_model=True):
+    def route(request, model_allowed):
+        return route_request(request, planner=planner, context=context, apps=apps,
+                             window_session=window_session, read_command=read_command,
+                             request_user=request_user, choose_save=choose_save,
+                             allow_model=model_allowed)
+
+    previous = getattr(context, "resume_route", None)
+    context.resume_route = lambda: route(text, allow_model)
+    try:
+        if is_negated(text) or unsafe_request(text):
+            return "No action taken. Please clarify your request."
+        for action in (
+            lambda: run_app_command(text, apps, request_user=request_user, window_session=window_session),
+            lambda: run_archive_command(text, context=context, request_user=request_user),
+            lambda: run_image_command(text, context=context, request_user=request_user),
+            lambda: run_media_command(text, context=context, request_user=request_user),
+            lambda: run_conversion_command(text, context=context, request_user=request_user, defer_unmatched=allow_model),
+            lambda: run_pdf_command(text, context.execute, context=context,
+                                    request_user=request_user, choose_save=choose_save, defer_unmatched=allow_model),
+            lambda: run_file_intent(text, execute=context.execute, context=context),
+            lambda: run_fast_command(text, execute=context.execute),
+            lambda: run_local_intent(text, read_command, execute=context.execute, context=context),
+        ):
+            result = action()
+            if result is not None:
+                if result is NEEDS_UNDERSTANDING:
+                    break
+                return result
+        if not allow_model:
+            return "The requested operation isn't available. No action taken."
+        return propose(text, planner.understand, context, lambda command: route(command, False))
+    finally:
+        context.resume_route = previous

@@ -127,6 +127,54 @@ Names of existing files do not need an extension. VEYL searches the approved wor
 
 Polite wrappers, passive requests (e.g. `I need report moved to backup`), and extra spaces outside quotes are accepted. Unquoted multiword names are accepted for common file operations when grammatical roles are clear, e.g. `rename annual report to final report`. Quote names containing delimiters, conjunctions or operation words, and quote names with spaces in specialized document/media commands. Ambiguous, conditional, negated, compound, and informational mutation requests are refused. The model cannot substitute a different action, swap source and destination, or invent paths. PDF model proposals also require matching page numbers and rotation direction. Unsupported wording asks for clarification; multi-input PDF merges require exact paths if any input is ambiguous. Model-assisted commands use the same permission and confirmation gates.
 
+## High-level language understanding
+
+The terminal and desktop GUI use the same router. Clear, grounded commands
+still take the fast local path without starting Ollama. If a command is
+not understood locally, VEYL asks the local model to interpret meaning into
+one of the supported semantic operations. The model returns structured JSON
+with an action, supporting words from the request, and literal arguments.
+It does not produce executable commands or choose files from the disk.
+
+* An interpretation must have relevant action evidence, allowed fields, and
+  exact arguments copied from the request. Explicitly framed implied goals can
+  be reviewed even without a standard action verb; destructive actions still
+  need an independent action cue. Incorrect JSON, invented paths,
+  contradictory actions, omitted explicit numbers or quoted filenames, and
+  unsupported conditions/compound actions are rejected.
+* Missing required information is requested one field at a time. A concise
+  answer such as `to backup please` or `call it final` fills the pending field.
+  Cancel, context clearing, starting another command, or expiry after three
+  minutes ends the pending dialogue.
+* When an interpretation is complete, review the displayed command and reply
+  `accept plan`. This does **not** replace permission checks, safe path
+  resolution, file identity validation or the normal action confirmation.
+  Ambiguous filename stems still trigger the extension/number/path dialogue.
+* The semantic catalogue covers file management, format search and conversion,
+  PDF page operations, image editing, compression, archives, media trims and
+  audio extraction, allowlisted apps, and window controls. Existing explicit
+  commands remain supported.
+
+Example conversation:
+
+```text
+You: report needs a new name
+VEYL: What exact name should I use?
+You: call it final
+VEYL: I understood this as one action:
+      rename "report" to "final"
+      Reply 'accept plan' to continue, or cancel.
+You: accept plan
+VEYL: [resolve the file and request normal action confirmation]
+```
+
+This layer improves paraphrase recognition and bounded conversational context;
+it is not an unrestricted autonomous planning agent. It does not infer missing
+destinations, authorize actions, execute shell commands, or run arbitrary
+multi-step instructions. The actual interpretation quality depends on the
+local Ollama model; automated tests use controlled model responses to verify
+the schema, dialogue, and execution boundaries.
+
 ## Multi-file session selection (Phase 2 foundation)
 
 Use `find all .pdf files` (including the dot before the extension) to search the configured workspace recursively, or use the existing explicit-path search. Then use `show those files` and `how many files` to inspect the selection. A search replaces the previous active reference and implicit undo pointer, but does not delete persistent undo records. A single search match may be referred to as "it"; multiple matches require an explicit filename for single-file operations. Directory listing preserves the selection; a subsequent write attempt or `forget that` clears it.

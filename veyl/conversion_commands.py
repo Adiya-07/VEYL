@@ -7,6 +7,7 @@ from .language import _TOKEN, _unquote
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .resolver import resolve_unique, AmbiguousFile, clarify
 from .nlu import is_negated, request_body, strict_json
+from .routing_types import NEEDS_UNDERSTANDING
 
 PREFIX = r"(?:(?:yo|hey|bro|bruh|please|pls|plz)[, ]+)*(?:(?:can|could|would) you |(?:i need|i want) you to |lemme )?"
 REF = r"(?:it|that (?:file|image|photo|document|spreadsheet|video|audio|song|clip)|this (?:file|image|photo|document|spreadsheet|video|audio|song|clip))"
@@ -60,7 +61,7 @@ def resolve_output(token, default, workspace):
     return target if target.is_absolute() else Path(workspace) / target
 
 
-def run_conversion_command(text, context=None, *, policy=None, workspace=None, request_user=None, classify=None):
+def run_conversion_command(text, context=None, *, policy=None, workspace=None, request_user=None, classify=None, defer_unmatched=False):
     text = text.strip()
     if is_negated(text):
         return None
@@ -73,7 +74,7 @@ def run_conversion_command(text, context=None, *, policy=None, workspace=None, r
             fields = _model_fields(text, classify)
             if fields is None:
                 if re.match(PREFIX + r"convert\b", text, re.I):
-                    return "Specify one exact filename and target format, e.g. convert photo.png to jpg."
+                    return NEEDS_UNDERSTANDING if defer_unmatched else "Specify one exact filename and target format, e.g. convert photo.png to jpg."
                 return None
             source = fields["source"]
         policy = AccessPolicy.load() if policy is None else policy

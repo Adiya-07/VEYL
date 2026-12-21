@@ -6,6 +6,7 @@ from pathlib import Path
 from .language import _TOKEN, _ABSOLUTE, _unquote
 from .nlu import is_negated, parse_pdf_intent, strict_json, request_body, is_request_question
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
+from .routing_types import NEEDS_UNDERSTANDING
 
 _PREFIX = r"(?:(?:yo|hey|bro|please)[, ]+)*"
 _SRC = r"(?P<source>" + _TOKEN + r")"
@@ -33,7 +34,7 @@ def _path(token, policy, workspace, write=False):
     return policy.check(Path(workspace) / value, write=write)
 
 
-def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None, choose_save=None, request_user=None):
+def run_pdf_command(text, execute, context=None, policy=None, workspace=None, classify=None, choose_save=None, request_user=None, defer_unmatched=False):
     text = text.strip()
     if context is not None and context.file_choice is not None:
         reply = context.handle_file_choice(text)
@@ -148,32 +149,40 @@ def run_pdf_command(text, execute, context=None, policy=None, workspace=None, cl
             return clarify(exc, context, lambda: run_pdf_command(original, execute, context, policy, workspace, classify, choose_save, request_user), policy)
         except (OSError, ValueError, RuntimeError, TypeError) as exc:
             return f"PDF request refused: {exc}"
-    if classify and re.search(r"\b(?:pages?|sideways)\b(?!\.)|\bhow long\b.*\bpdf\b", text, re.I):
+    if re.search(r"\b(?:pages?|sideways)\b(?!\.)|\bhow long\b.*\bpdf\b", text, re.I):
+        command = None
         try:
             expected = parse_pdf_intent(original)
             if expected is None:
-                return "Please clarify the PDF operation, target and page numbers."
-            data = strict_json(classify(original))
-            # Python independently parses the actual page numbers, direction,
-            # operation and target. Do not trust a plausible-looking proposal.
-            if (not isinstance(data, dict) or data != expected
-                    or any(type(data[key]) is not int for key in ("page", "angle", "start", "end") if key in data)):
-                raise ValueError("Model PDF intent does not match the request.")
-            patterns = {"pdf_rotate": "rotate page {page} of {target} by {angle} degrees",
-                        "pdf_remove": "remove page {page} from {target}",
-                        "pdf_extract": "extract pages {start} to {end} from {target}",
-                        "pdf_page_count": "how many pages are in {target}"}
-            target = data["target"]
-            data["target"] = "it" if target == "it" else '"' + target + '"'
-            return run_pdf_command(patterns[data["intent"]].format(**data), execute, context,
-                                   policy, workspace, choose_save=choose_save, request_user=request_user)
+                if classify:
+                    return "Please clarify the PDF operation, target and page numbers."
+            else:
+                data = strict_json(classify(original)) if classify else expected
+                # A direct caller may request a second model check. The local
+                # grammar already grounds the exact operation and parameters.
+                if (not isinstance(data, dict) or data != expected
+                        or any(type(data[key]) is not int for key in ("page", "angle", "start", "end") if key in data)):
+                    raise ValueError("Model PDF intent does not match the request.")
+                patterns = {"pdf_rotate": "rotate page {page} of {target} by {angle} degrees",
+                            "pdf_remove": "remove page {page} from {target}",
+                            "pdf_extract": "extract pages {start} to {end} from {target}",
+                            "pdf_page_count": "how many pages are in {target}"}
+                data = dict(data)
+                target = data["target"]
+                data["target"] = "it" if target == "it" else '"' + target + '"'
+                command = patterns[data["intent"]].format(**data)
         except Exception:
             return "Please clarify the PDF operation, target and page numbers."
+        # Keep execution outside the classification exception handler. An
+        # execution failure is never a reason to reinterpret the request.
+        if command is not None and command != text:
+            return run_pdf_command(command, execute, context, policy, workspace,
+                                   choose_save=choose_save, request_user=request_user)
     # Refuse unsupported page edits instead of letting the filesystem model
     # misinterpret them as deletion of an entire file.
     if (re.search(r"\b(?:rotate|remove|delete|extract|rearrange|split|merge|compress|edit|insert|add)\b", text, re.I)
             and re.search(r"\bpages?\b(?!\.)", text, re.I)
             or re.search(r"\b(?:rotate|extract|rearrange|split|merge|compress|edit)\b", text, re.I)
             and re.search(r"\.pdf\b|\bpdfs?\b", text, re.I)):
-        return "Unsupported PDF request. Use explicit page count, rotate, remove or extract commands."
+        return NEEDS_UNDERSTANDING if defer_unmatched else "Unsupported PDF request. Use explicit page count, rotate, remove or extract commands."
     return None
