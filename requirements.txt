@@ -1,3 +1,4 @@
+-c constraints-py312.txt
 ollama>=0.4.0
 pypdf==7.2.0
 Pillow>=10.3,<14

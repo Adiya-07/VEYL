@@ -247,21 +247,26 @@ def _unquote(value):
 
 
 def looks_like_control_request(text):
-    lower = text.casefold()
-    if not any(role in lower for role in (*ROLE_ALIASES, "accessibility")):
-        return False
     body = request_body(text).rstrip(".").strip()
     if body.casefold() in {"controls status", "accessibility status"} or _LIST.fullmatch(body) or _FIND.fullmatch(body) or _FIND_SUFFIX.fullmatch(body) or _QUESTION_LIST.fullmatch(body):
         return True
-    # Only reserve explicit UI requests, not e.g. find a file called button.txt.
+    # Reserve explicit UI intent even if scope is missing or unsupported.
+    # Quoted literal searches and filenames like button.txt remain file/text
+    # searches, not accessibility requests.
     outside = outside_quotes(body)
-    window_scope = r"\b(?:in|on) (?:the )?(?:window\b|[^\s]+ window\b|\s+window\b)"
+    scope = r"\b(?:in|on) (?:the )?(?:screen\b|window\b|[^\r\n]+? window\b)"
     role_first = re.match(
-        rf"(?:list|show|inspect|find|locate|where is|where's|what|click|press|tap) (?:the )?(?:{_PLURALS}|{_ROLES})\b",
+        rf"(?:list|show|inspect|find|locate|where is|where's|what|click|press|tap) (?:the )?(?:{_PLURALS}|{_ROLES})(?=\s|$)",
         outside, re.I)
     role_last = (re.match(r"(?:find|locate|where is|where's|click|press|tap) ", outside, re.I)
-                 and re.search(rf"\b(?:{_ROLES}) (?={window_scope})", outside, re.I))
-    return bool((role_first or role_last) and re.search(window_scope, outside, re.I))
+                 and re.search(rf"\b(?:{_ROLES})\s+(?={scope})", outside, re.I))
+    if (role_first or role_last) and re.search(scope, outside, re.I):
+        return True
+    if re.fullmatch(rf"(?:list|show|inspect) (?:the )?(?:{_PLURALS})", outside, re.I):
+        return True
+    # Actions on controls are not implemented, even if no role was given.
+    return bool(re.match(r"(?:click|tap|press|scroll)(?=\s|$)", outside, re.I))
+
 
 
 def run_control_command(text, *, request_user=None):
@@ -275,7 +280,7 @@ def run_control_command(text, *, request_user=None):
     match = (_LIST.fullmatch(body) or _QUESTION_LIST.fullmatch(body)
              or _FIND.fullmatch(body) or _FIND_SUFFIX.fullmatch(body))
     if not match:
-        return "Use list controls in window Notepad or find button Save in window Notepad. No control action taken."
+        return "Control inspection requires a named window. Try list controls in window Notepad or find button Save in window Notepad. Clicking and pressing controls are not supported. No control action taken."
     try:
         label = match.groupdict().get("label")
         if label and label[0] not in "\"'" and _COMPOUND.search(label):

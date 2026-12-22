@@ -3,7 +3,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from .executor import execute_tool_call
+from .executor import execute_tool_call, history_text
+from .desktop_job import DesktopJob
 from .apps import AppController
 from .window_session import WindowSession
 from .language import normalize_read_command
@@ -22,6 +23,9 @@ from .split_window import SplitWindow
 class VeylWindow:
     def __init__(self, root):
         self.root = root
+        self.job = DesktopJob()
+        self.buttons = []
+        root.protocol("WM_DELETE_WINDOW", self.close)
         from .ollama_planner import OllamaPlanner
         self.planner = OllamaPlanner()
         self.apps = AppController()
@@ -42,7 +46,9 @@ class VeylWindow:
         self.entry.pack(side="left", fill="x", expand=True)
         self.entry.bind("<Return>", lambda _: self.submit())
         self.entry.focus_set()
-        ttk.Button(command_row, text="Run", command=self.submit).pack(side="left", padx=(8, 0))
+        self.add_button(command_row, "Run", self.submit, padx=(8, 0))
+        self.status = ttk.Label(panel, text="Ready")
+        self.status.pack(anchor="w")
         ttk.Label(panel, text="Try create a folder called Backup, then copy notes.txt into it.").pack(anchor="w")
         results = ttk.Frame(panel)
         results.pack(fill="both", expand=True, pady=(12, 14))
@@ -60,15 +66,28 @@ class VeylWindow:
             ("Add Text", PageEditorWindow, {"add_text": True}),
             ("Correct Text", PageEditorWindow, {"correct_text": True}),
         ]:
-            ttk.Button(tools, text=label,
-                       command=lambda factory=window, kwargs=options: factory(tk.Toplevel(root), **kwargs)
-                       ).pack(side="left", padx=(0, 6))
+            self.add_button(tools, label,
+                            lambda factory=window, kwargs=options: factory(tk.Toplevel(root), **kwargs),
+                            padx=(0, 6))
         image_tools = ttk.Frame(panel)
         image_tools.pack(fill="x", pady=(8, 0))
-        ttk.Button(image_tools, text="Photos to PDF", command=lambda: self.open_image_tool(False)).pack(side="left")
-        ttk.Button(image_tools, text="Resize Image", command=lambda: self.open_image_tool(True)).pack(side="left", padx=6)
-        ttk.Button(image_tools, text="Compress PDF", command=self.compress).pack(side="left")
-        ttk.Button(image_tools, text="Convert File", command=self.convert).pack(side="left", padx=6)
+        self.add_button(image_tools, "Photos to PDF", lambda: self.open_image_tool(False))
+        self.add_button(image_tools, "Resize Image", lambda: self.open_image_tool(True), padx=6)
+        self.add_button(image_tools, "Compress PDF", self.compress)
+        self.add_button(image_tools, "Convert File", self.convert, padx=6)
+
+    def add_button(self, parent, label, action, **pack):
+        button = ttk.Button(parent, text=label, command=action)
+        button.pack(side="left", **pack)
+        self.buttons.append(button)
+
+    def close(self):
+        if self.job.busy:
+            messagebox.showinfo("Command in progress",
+                                "Wait for the current command to finish before closing VEYL.",
+                                parent=self.root)
+            return
+        self.root.destroy()
 
     def convert(self):
         from .conversion import convert_file, supported_targets
@@ -133,6 +152,12 @@ class VeylWindow:
 
 
     def confirm(self, request):
+        job = getattr(self, "job", None)
+        if isinstance(job, DesktopJob):
+            return job.confirm(request, self.show_confirmation)
+        return VeylWindow.show_confirmation(self, request)
+
+    def show_confirmation(self, request):
         if request.tier == RiskTier.DESTRUCTIVE:
             return simpledialog.askstring("Confirm action", f"{request.plan}\n\n{request.warning}\n\n{request.prompt}",
                                           parent=self.root)
@@ -150,6 +175,12 @@ class VeylWindow:
         if is_context_clear(text):
             self.window_session.clear()
             self.apps.forget()
+        if text.casefold() == "history":
+            self.context.workflow = None
+            self.context.workflow_rollback = None
+            self.context.file_choice = None
+            self.context.language_dialogue = None
+            return history_text()
         contextual = self.context.handle(text)
         if contextual is not None:
             return str(contextual)
@@ -168,20 +199,54 @@ class VeylWindow:
                              window_session=self.window_session, read_command=terminal_only,
                              request_user=self.confirm)
 
+    def append_result(self, text):
+        self.results.configure(state="normal")
+        self.results.insert("end", text)
+        self.results.configure(state="disabled")
+        self.results.see("end")
+
+    def set_busy(self, busy):
+        state = "disabled" if busy else "normal"
+        self.entry.configure(state=state)
+        for button in self.buttons:
+            button.configure(state=state)
+        self.status.configure(text="Working — please wait or answer the confirmation dialog." if busy else "Ready")
+        if not busy:
+            self.entry.focus_set()
+
     def submit(self):
+        if self.job.busy:
+            return
         text = self.entry.get().strip()
         if not text:
             return
+        if any(isinstance(child, tk.Toplevel) for child in self.root.winfo_children()):
+            messagebox.showinfo("Tool window open", "Close the open tool windows before running a command.",
+                                parent=self.root)
+            return
         self.entry.delete(0, "end")
+        self.append_result(f"You: {text}\n")
+        self.set_busy(True)
         try:
-            result = self.run(text)
+            self.job.start(lambda: self.run(text))
         except Exception as exc:
+            self.append_result(f"Could not start command: {exc}\n\n")
+            self.set_busy(False)
+            return
+        self.root.after(50, self.poll_job)
+
+    def poll_job(self):
+        completion = self.job.poll(self.show_confirmation)
+        if completion is None:
+            self.root.after(50, self.poll_job)
+            return
+        kind, result = completion
+        if kind == "error":
             self.window_session.clear()
-            result = f"Request failed: {exc}"
-        self.results.configure(state="normal")
-        self.results.insert("end", f"You: {text}\n{result}\n\n")
-        self.results.configure(state="disabled")
-        self.results.see("end")
+            self.context.clear()
+            result = f"Request failed: {result}"
+        self.append_result(f"{result}\n\n")
+        self.set_busy(False)
 
 
 def main():

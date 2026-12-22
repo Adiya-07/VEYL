@@ -28,6 +28,16 @@ from .recovery import recoverable_delete
 # description used for Claude's tool-use / function-calling API.
 # ---------------------------------------------------------------------------
 
+MAX_SCAN_ENTRIES = 20_000
+MAX_SCAN_RESULTS = 2_000
+
+
+def _check_scan_limit(count, limit, kind):
+    if count > limit:
+        raise PathDenied(f"File {kind} limit reached ({limit:,}). No partial results returned. "
+                         "Choose a narrower folder or a more specific search.")
+
+
 def search_files(directory: str, pattern: str, recursive: bool = True) -> list[str]:
     """Search for files matching a glob pattern (e.g. '*.pdf') under a directory."""
     policy = AccessPolicy.load()
@@ -35,17 +45,21 @@ def search_files(directory: str, pattern: str, recursive: bool = True) -> list[s
     matches = []
     import fnmatch
     pending = [base]
+    scanned = 0
     while pending:
         current = pending.pop()
         if not policy.visible(current):
             continue
         for child in current.iterdir():
+            scanned += 1
+            _check_scan_limit(scanned, MAX_SCAN_ENTRIES, "scan")
             if not policy.visible(child):
                 continue
             if child.is_dir() and recursive:
                 pending.append(child)
             elif child.is_file() and fnmatch.fnmatchcase(child.name.casefold(), pattern.casefold()):
                 matches.append(str(child))
+                _check_scan_limit(len(matches), MAX_SCAN_RESULTS, "result")
     return matches
 
 
@@ -53,7 +67,13 @@ def list_directory(directory: str) -> list[str]:
     """List the contents of a directory (non-recursive)."""
     policy = AccessPolicy.load()
     base = policy.check(directory)
-    return [str(p) for p in base.iterdir() if policy.visible(p)]
+    results = []
+    for scanned, child in enumerate(base.iterdir(), 1):
+        _check_scan_limit(scanned, MAX_SCAN_ENTRIES, "scan")
+        if policy.visible(child):
+            results.append(str(child))
+            _check_scan_limit(len(results), MAX_SCAN_RESULTS, "result")
+    return results
 
 
 def create_folder(path: str) -> str:
