@@ -6,11 +6,13 @@ on:
       - main
       - 'feat/phase-2-*'
       - 'feat/phase-3-*'
+      - 'feat/phase-4-*'
   pull_request:
     branches:
       - main
       - 'feat/phase-2-*'
       - 'feat/phase-3-*'
+      - 'feat/phase-4-*'
   workflow_dispatch:
 
 permissions:

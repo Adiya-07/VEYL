@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from .path_policy import AccessPolicy, PathDenied, safe_path
+from .path_policy import AccessPolicy, PathDenied, safe_path, file_identity, directory_witness
 
 from .state import STATE_DIR
 
@@ -95,6 +95,8 @@ def recoverable_delete(path, *, before_move=None):
     source = AccessPolicy.load().check(path, write=True)
     if not source.is_file():
         raise PathDenied("Only regular files can be recovered.")
+    identity = file_identity(source)
+    parents = directory_witness(source.parent)
     root = _root(create=True)
     if source.stat().st_dev != root.stat().st_dev:
         raise PathDenied("Recovery storage is on another volume; original left unchanged.")
@@ -115,6 +117,10 @@ def recoverable_delete(path, *, before_move=None):
         raise PathDenied("Source changed before recovery.")
     if before_move is not None:
         before_move(source)
+    if (AccessPolicy.load().check(source, write=True) != source
+            or file_identity(source) != identity
+            or directory_witness(source.parent) != parents):
+        raise PathDenied("Source changed before recovery.")
     os.rename(source, entry / "payload")
     return f"Moved {str(source)!r} to recovery. ID: {recovery_id}"
 
@@ -154,12 +160,17 @@ def restore_file(recovery_id, ask=input, show=print):
     if not payload.is_file():
         raise PathDenied("Recovery payload is missing.")
     target = _restore_target(data)
+    target_parents = directory_witness(target.parent)
+    payload_identity = file_identity(payload)
     show(f"Restore {str(target)!r} from recovery ID {recovery_id}?")
     if ask("Type RESTORE to confirm: ").strip() != "RESTORE":
         return "Restore cancelled."
     if _metadata(entry) != data or _restore_target(data) != target:
         raise PathDenied("Restore target changed after confirmation.")
     payload = safe_path(entry / "payload")
+    if (directory_witness(target.parent) != target_parents
+            or file_identity(payload) != payload_identity):
+        raise PathDenied("Restore source or folder changed after confirmation.")
     # Stage a complete copy inside the private recovery entry. Publish
     # without replacing an existing destination. Keep the original backup.
     staging = None
@@ -171,8 +182,10 @@ def restore_file(recovery_id, ask=input, show=print):
             out.flush()
             os.fsync(out.fileno())
         shutil.copystat(payload, staging)
-        if _restore_target(data) != target:
-            raise PathDenied("Restore target changed.")
+        if (_restore_target(data) != target
+                or directory_witness(target.parent) != target_parents
+                or file_identity(payload) != payload_identity):
+            raise PathDenied("Restore source or target changed.")
         if os.name == "nt":
             os.rename(staging, target)  # Windows refuses an existing target.
         else:

@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .path_policy import AccessPolicy, PathDenied, safe_path
+from .path_policy import AccessPolicy, PathDenied, safe_path, directory_witness
 from .recovery import recoverable_delete
 
 from .state import STATE_DIR
@@ -168,22 +168,28 @@ def _validate(data):
 def undo_action(undo_id, ask=input, show=print, require_confirmation=True):
     data = _load(undo_id)
     source, dest = _validate(data)
+    parents = directory_witness(source.parent, dest.parent)
     if data["action"] == "copy_file":
         show(f"Undo copy: move {str(dest)!r} to the recycle bin (retention applies).")
     else:
         show(f"Move {str(dest)!r} back to {str(source)!r}.")
     if require_confirmation and ask("Type UNDO to confirm: ").strip() != "UNDO":
         return "Undo cancelled."
-    if _load(undo_id) != data or _validate(data) != (source, dest):
+    if (_load(undo_id) != data or _validate(data) != (source, dest)
+            or directory_witness(source.parent, dest.parent) != parents):
         raise PathDenied("Undo record changed after confirmation.")
     record = _record_path(undo_id)
     data["state"] = "pending"
     _save(record, data)
     try:
         # Recheck immediately before touching the filesystem.
-        _validate(dict(data, state="ready"))
+        def recheck():
+            _validate(dict(data, state="ready"))
+            if directory_witness(source.parent, dest.parent) != parents:
+                raise PathDenied("Undo folder changed.")
+        recheck()
         if data["action"] == "copy_file":
-            result = recoverable_delete(str(dest))
+            result = recoverable_delete(str(dest), before_move=lambda _: recheck())
         elif os.name == "nt":
             os.rename(dest, source)  # Windows refuses an existing target.
             result = f"Moved back to {str(source)!r}."

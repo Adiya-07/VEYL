@@ -75,6 +75,46 @@ def file_identity(path):
     return stat_identity(safe_path(path).stat())
 
 
+def directory_witness(*directories):
+    """Capture directory identities and missing components, not timestamps.
+
+    Adding an unrelated file does not invalidate approval. Replacing a folder
+    or creating a previously missing parent does. This is not an OS lock.
+    Callers must separately authorize each operation's paths.
+    """
+    identities = {}
+    for directory in directories:
+        path = safe_path(directory)
+        for part in (path, *path.parents):
+            if part in identities:
+                continue
+            try:
+                info = part.lstat()
+            except FileNotFoundError:
+                identities[part] = None
+                continue
+            if (not stat.S_ISDIR(info.st_mode) or not info.st_ino
+                    or getattr(info, "st_file_attributes", 0) & 0x400):
+                raise PathDenied("An identifiable regular directory is required.")
+            identities[part] = (info.st_dev, info.st_ino)
+    return identities
+
+
+def operation_directories(name, args):
+    """Directory paths relevant to approved registered write operations."""
+    if name == "create_folder":
+        return (Path(args["path"]),)
+    if name in {"create_file", "pdf_create", "delete_file"}:
+        return (Path(args["path"]).parent,)
+    if name in {"move_file", "copy_file"}:
+        return (Path(args["source"]).parent, Path(args["destination_folder"]))
+    if name == "rename_file":
+        return (Path(args["source"]).parent,)
+    if name in {"pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert"}:
+        return (Path(args["source"]).parent, Path(args["destination"]).parent)
+    raise PathDenied("No directory approval policy implemented for this write.")
+
+
 def path_witness(path, policy):
     """Snapshot a path for workflow preconditions and verified outputs."""
     p = policy.check(path)

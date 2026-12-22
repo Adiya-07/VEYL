@@ -781,7 +781,7 @@ These are manual checks, not reported as passed by the automated suite.
 
 ## Known limitations
 
-- Application-level protection, not an operating-system sandbox. Concurrent filesystem changes can still race validation. Use a dedicated workspace, avoid broad sensitive grants and keep independent backups.
+- Application-level protection, not an operating-system sandbox. Concurrent filesystem changes can still race validation. Use a dedicated workspace, avoid broad sensitive grants and keep independent backups. Registered writes now recheck approved directory identities (including missing parents) after consent and undo snapshotting. Copy checks source identity during staging and refuses changed sources or replaced staging files. Undo and recovery also recheck affected directories and file identities. These checks reduce errors from concurrent changes but do not close every operating-system check/use race.
 - Local model interpretation is imperfect; workflows support a bounded ordered subset of filesystem and PDF operations, not general autonomous planning.
 - Fingerprinting large files adds overhead. The journal is not a transactional filesystem. An interrupted operation may require manual recovery.
 - Cross-volume move and recovery are unsupported. Session awareness and file selections are intentionally bounded; persistent memory covers opt-in file references only, not general conversation history or a semantic memory index.

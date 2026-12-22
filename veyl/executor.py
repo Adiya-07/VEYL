@@ -12,7 +12,8 @@ from threading import Lock
 
 from .tools import TOOL_REGISTRY
 from .undo import capture_before, record_success
-from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path, file_identity, path_witness
+from .path_policy import (AccessPolicy, PathDenied, prepare_paths, safe_path,
+                          file_identity, path_witness, directory_witness, operation_directories)
 from .state import STATE_DIR
 from .validation import ArgumentValidationError, validate_arguments
 from .permissions import confirm, PermissionDenied, RiskTier, describe_plan
@@ -78,10 +79,14 @@ def _execute_tool_call(name, args, request_user):
     tier = entry["tier"]
     source = None
     identity = None
+    directories = ()
+    approved_directories = None
     try:
         args = prepare_paths(name, args, AccessPolicy.load())
         _check_workflow()
         if tier in {RiskTier.REVERSIBLE_WRITE, RiskTier.DESTRUCTIVE}:
+            directories = operation_directories(name, args)
+            approved_directories = directory_witness(*directories)
             source = args.get("source") or (args["path"] if name == "delete_file" else None)
             if source is not None:
                 identity = file_identity(source)
@@ -129,7 +134,17 @@ def _execute_tool_call(name, args, request_user):
         _check_workflow()
         if source is not None and file_identity(source) != identity:
             raise PathDenied("Source changed after approval; select it again.")
+        if approved_directories is not None and directory_witness(*directories) != approved_directories:
+            raise PathDenied("Approved folder changed after approval; request the action again.")
         snapshot = capture_before(name, args)
+        # Undo fingerprinting may take time; check again before dispatch.
+        if approved_directories is not None:
+            args = prepare_paths(name, args, AccessPolicy.load())
+            _check_workflow()
+            if source is not None and file_identity(source) != identity:
+                raise PathDenied("Source changed after approval; select it again.")
+            if directory_witness(*directories) != approved_directories:
+                raise PathDenied("Approved folder changed before execution; request the action again.")
         result = entry["fn"](**args)
         structured = {"output_path": result} if name in _PATH_OUTPUT_TOOLS and isinstance(result, str) else {}
         if workflow_guard.get() is not None and structured:
