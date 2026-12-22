@@ -687,6 +687,36 @@ Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs
 
 The first pypdf engine limits files to 100 MiB and 10000 pages, not resource isolation. Encrypted PDFs and PDFs with AcroForm or Perms entries are refused for editing. Page-level exports may lose document-level metadata, bookmarks, attachments and signatures. Validation checks page count, dimensions and rotation, not rendering fidelity. No general editing undo journal or arbitrary PDF-language inference. Use trusted disposable PDFs.
 
+### Reproducible dependencies
+
+The Python 3.12 requirements use `constraints-py312.txt` to select the
+exact direct and transitive dependency versions observed in passing Windows
+and Ubuntu CI run [51035076918](https://github.com/Adiya-07/VEYL/actions/runs/51035076918).
+Use a clean virtual environment; upgrade these pins deliberately and run
+both CI jobs before accepting an update. Windows-only COM remains
+conditional. This is a version constraint set, not a hash-verified
+package lock or a pin for the external Ollama server, model, or Poppler.
+
+### Desktop responsiveness and bounded reads
+
+The main VEYL command box runs one request at a time on a worker thread.
+The request appears immediately and the UI stays responsive while it is
+working. Approval dialogs still run on the UI thread and the existing
+permission tokens remain mandatory. The Run button and tool launchers are
+disabled until completion; close any open PDF/image tool window before
+running a command. Closing VEYL during a command is refused rather than
+pretending to cancel an operation. Dedicated tool windows still perform
+their own operations synchronously.
+
+Use `history` in either the desktop command box or terminal to see the
+recent local audit history. The display reads at most a bounded 2 MiB tail
+of the log, skips invalid or oversized entries, and shows at most 20
+entries by default. The original audit file is not rewritten.
+
+Directory listing and recursive file search refuse requests exceeding
+20,000 visited entries or 2,000 matches. They never return a truncated set
+as a complete selection. Narrow the location or pattern and retry.
+
 ## Access control
 
 The default workspace is ~/veyl_test for fresh installations; upgraded installations may retain ~/nexus_test. The CLI displays the active workspace. All other paths are denied unless explicitly approved.
@@ -776,6 +806,9 @@ Run this on Windows with Ollama running and a dedicated disposable workspace. Us
 - Documents: create a blank multi-page PDF, count its pages, remove a page into a new copy and verify the original is unchanged. On a disposable copy, select replacement and verify the sibling backup and the new page count. Try an image conversion and a small ZIP create/extract.
 - Desktop: launch Notepad, list running windows, remember its window and try minimize/restore. Decline a window action. Use `clear context!` and verify that `close that app` and `focus that window` require a fresh reference. Close Notepad by name and respond to any save prompt.
 - Model: try informal requests for these same operations with the local model. Verify the displayed target and approval prompt before accepting. Record failures or timing concerns rather than assuming CI proves interactive behavior.
+
+- Responsiveness: while an OCR search, local-model request or media conversion runs, move or resize VEYL and scroll its output. Verify that a second request cannot start and closing VEYL is refused while it is working. Reject a confirmation and verify no changes; retry and approve a disposable operation. Open a PDF tool and verify that the command box asks you to close the tool window first. Use `history` and test again after a failed command.
+- Accessibility: in a disposable Notepad or Calculator window, list controls and find a named button; check an intentionally missing button and duplicate labels if available. Repeat at different Windows DPI settings (100%, 125%, 150%). Decline inspection and confirm no metadata is displayed. Try `find button Save on screen` and verify it asks for a named window without initiating OCR. Do not enter private information into test windows.
 
 These are manual checks, not reported as passed by the automated suite.
 

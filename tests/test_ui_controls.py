@@ -182,6 +182,27 @@ class ControlCommandTests(unittest.TestCase):
         self.approve.assert_not_called()
         planner.understand.assert_not_called()
 
+    def test_unsupported_control_scope_or_actions_cannot_fall_into_ocr_or_model(self):
+        planner = Mock()
+        for command in ("find button Save on screen", "find Save button on screen",
+                        "list buttons", "list buttons in 'My App' window after that",
+                        "click Save in Notepad", "press Enter", "scroll down"):
+            with self.subTest(command=command), patch("veyl.router.run_screen_command") as screen:
+                reply = route_request(command, planner=planner, context=SessionContext(Mock()),
+                                      apps=Mock(), window_session=Mock(), read_command=Mock(),
+                                      request_user=self.approve)
+                self.assertIn("No control action taken", reply)
+                screen.assert_not_called()
+        self.worker.assert_not_called()
+        planner.understand.assert_not_called()
+
+    def test_filename_and_quoted_text_not_misclassified_as_controls(self):
+        for command in ('find button.txt', 'find file called button.txt',
+                        'find "button" in window Notepad', 'find "button Save" on screen',
+                        'find button.txt in window Notepad'):
+            with self.subTest(command=command):
+                self.assertFalse(ui.looks_like_control_request(command))
+
     def test_list_plural_and_status(self):
         for phrase, role in (("list checkboxes in window Notepad", 50002),
                              ("list combo boxes in window Notepad", 50003),

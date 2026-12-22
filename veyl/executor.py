@@ -188,19 +188,49 @@ def _execute_tool_call(name, args, request_user):
         return {"error": f"Execution failed: {e}"}
 
 
-def print_history(limit: int = 20) -> None:
-    """Print the most recent N logged actions."""
-    if not LOG_PATH.exists():
-        print("No history yet.")
-        return
+HISTORY_SCAN_BYTES = 2 * 1024 * 1024
+HISTORY_ENTRY_BYTES = 64 * 1024
+
+
+def history_text(limit: int = 20) -> str:
+    """Read only a bounded tail of the local audit log."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 100:
+        return "History limit must be between 1 and 100."
     try:
-        lines = safe_path(LOG_PATH).read_text(encoding="utf-8").strip().splitlines()[-limit:]
+        with safe_path(LOG_PATH).open("rb") as stream:
+            size = stream.seek(0, 2)
+            start = max(0, size - HISTORY_SCAN_BYTES)
+            stream.seek(start)
+            # If the tail starts mid-record, discard that incomplete record.
+            if start:
+                stream.seek(start - 1)
+                if stream.read(1) != b"\n":
+                    stream.readline(HISTORY_SCAN_BYTES)
+            lines = stream.read(HISTORY_SCAN_BYTES).splitlines()[-limit:]
+    except FileNotFoundError:
+        return "No history yet."
     except (OSError, ValueError) as exc:
-        print(f"History unavailable: {exc}")
-        return
+        return f"History unavailable: {exc}"
+    output = []
     for line in lines:
         try:
-            entry = json.loads(line)
-            print(f"[{entry['timestamp']}] {entry['status']:>16} — {entry['action']}")
+            if len(line) > HISTORY_ENTRY_BYTES:
+                raise ValueError("Oversized history entry")
+            entry = json.loads(line.decode("utf-8"))
+            timestamp, status, action = (entry[key] for key in ("timestamp", "status", "action"))
+            if not all(isinstance(value, str) for value in (timestamp, status, action)):
+                raise ValueError("Invalid history entry")
+            # Historical filenames or damaged records must not inject terminal
+            # escapes or misleading extra lines into the display.
+            clean = lambda value: "".join(c if c.isprintable() else " " for c in value)
+            output.append(f"[{clean(timestamp)}] {clean(status):>16} — {clean(action)}")
         except (ValueError, TypeError, KeyError):
-            print("Skipped invalid history entry.")
+            output.append("Skipped invalid or oversized history entry.")
+    if start and len(lines) < limit:
+        output.insert(0, "History display scan limit reached; older entries are not shown.")
+    return "\n".join(output) or "No history yet."
+
+
+def print_history(limit: int = 20) -> None:
+    """Print the most recent N logged actions."""
+    print(history_text(limit))
