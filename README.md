@@ -708,6 +708,13 @@ running a command. Closing VEYL during a command is refused rather than
 pretending to cancel an operation. Dedicated tool windows still perform
 their own operations synchronously.
 
+Use `recycle bin`, `undo list`, `permissions`, and `retention` in either
+frontend to inspect local state. The desktop also supports `restore <ID>`
+and `undo <ID>` with the same backend and typed confirmation tokens as
+the terminal. Permission changes, retention changes, pinning and permanent
+bin deletion stay terminal-only. A read-only intent never invokes these
+mutating handlers.
+
 Use `history` in either the desktop command box or terminal to see the
 recent local audit history. The display reads at most a bounded 2 MiB tail
 of the log, skips invalid or oversized entries, and shows at most 20
@@ -798,7 +805,7 @@ python -m unittest discover -s tests -v
 
 Phase 2 release-candidate regression run [48956955568](https://github.com/Adiya-07/VEYL/actions/runs/48956955568): Windows 208 passed; Linux 206 passed and 2 skipped. Tests include real local FFmpeg operations, ZIP extraction checks and mocked model/application interactions. Live Windows GUI and local Qwen inference for the new Phase 2 features still require manual smoke testing. These results do not establish complete security or universal model accuracy.
 
-## Manual smoke test before Phase 4
+## Manual smoke test before completing Phase 4.4
 
 Run this on Windows with Ollama running and a dedicated disposable workspace. Use the CLI and repeat supported actions in the GUI (`python -m veyl.window`).
 
@@ -807,7 +814,7 @@ Run this on Windows with Ollama running and a dedicated disposable workspace. Us
 - Desktop: launch Notepad, list running windows, remember its window and try minimize/restore. Decline a window action. Use `clear context!` and verify that `close that app` and `focus that window` require a fresh reference. Close Notepad by name and respond to any save prompt.
 - Model: try informal requests for these same operations with the local model. Verify the displayed target and approval prompt before accepting. Record failures or timing concerns rather than assuming CI proves interactive behavior.
 
-- Responsiveness: while an OCR search, local-model request or media conversion runs, move or resize VEYL and scroll its output. Verify that a second request cannot start and closing VEYL is refused while it is working. Reject a confirmation and verify no changes; retry and approve a disposable operation. Open a PDF tool and verify that the command box asks you to close the tool window first. Use `history` and test again after a failed command.
+- Responsiveness: while an OCR search, local-model request or media conversion runs, move or resize VEYL and scroll its output. Verify that a second request cannot start and closing VEYL is refused while it is working. Reject a confirmation and verify no changes; retry and approve a disposable operation. Open a PDF tool and verify that the command box asks you to close the tool window first. Use `history` and test again after a failed command. List the recycle bin, undo history and permissions; restore a disposable file by ID, first cancelling and then typing the required token.
 - Accessibility: in a disposable Notepad or Calculator window, list controls and find a named button; check an intentionally missing button and duplicate labels if available. Repeat at different Windows DPI settings (100%, 125%, 150%). Decline inspection and confirm no metadata is displayed. Try `find button Save on screen` and verify it asks for a named window without initiating OCR. Do not enter private information into test windows.
 
 These are manual checks, not reported as passed by the automated suite.

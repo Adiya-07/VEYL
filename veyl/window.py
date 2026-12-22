@@ -1,5 +1,6 @@
 """The shared VEYL desktop entry point."""
 import tkinter as tk
+import re
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -13,11 +14,23 @@ from .page_editor_window import PageEditorWindow
 from .path_policy import DEFAULT_WORKSPACE
 from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input
-from .permissions import RiskTier
+from .permissions import ConfirmationRequest, RiskTier
+from .permission_commands import handle_permission, parse_permission
+from .recovery import handle_recovery
+from .undo import handle_undo
 from .nlu import is_negated
 from .session import SessionContext, is_context_clear
 from .memory import clears_inference_cache
 from .split_window import SplitWindow
+
+
+READ_VIEWS = {
+    "history": "history", "permissions": "permissions", "list permissions": "permissions",
+    "recovery": "recycle bin", "list recovery": "recycle bin", "recycle bin": "recycle bin",
+    "undo list": "undo list", "retention": "retention",
+}
+EXPLICIT_RECOVERY = re.compile(r"(restore|undo) ([0-9a-f]{32})", re.I)
+TERMINAL_RECOVERY = re.compile(r"(?:keep|unkeep) [0-9a-f]{32}|retention \d{1,3}|empty bin", re.I)
 
 
 class VeylWindow:
@@ -175,12 +188,15 @@ class VeylWindow:
         if is_context_clear(text):
             self.window_session.clear()
             self.apps.forget()
-        if text.casefold() == "history":
-            self.context.workflow = None
-            self.context.workflow_rollback = None
-            self.context.file_choice = None
-            self.context.language_dialogue = None
-            return history_text()
+        command = text.casefold()
+        if command in READ_VIEWS:
+            return self.read_view(READ_VIEWS[command])
+        if EXPLICIT_RECOVERY.fullmatch(text):
+            return self.recover(text)
+        if parse_permission(text) is not None or TERMINAL_RECOVERY.fullmatch(text):
+            self.context.clear()
+            self.window_session.clear()
+            return "Use the VEYL terminal for permission, retention, pinning or permanent bin changes. No action taken."
         contextual = self.context.handle(text)
         if contextual is not None:
             return str(contextual)
@@ -189,14 +205,51 @@ class VeylWindow:
             self.window_session.clear()
             self.apps.forget()
             return "No action taken. Please clarify your request."
-        def terminal_only(command):
-            raise ValueError(f"Use the VEYL terminal for {command!r}.")
-        return self.route(text, terminal_only)
+        return self.route(text, self.read_view)
 
-    def route(self, text, terminal_only):
+    def read_view(self, command):
+        # This callback is also available to grounded read-only intents.
+        # Never dispatch mutable terminal commands from the router.
+        if command not in {"history", "permissions", "recycle bin", "undo list", "retention"}:
+            raise ValueError("Unsupported read-only view.")
+        self.context.workflow = None
+        self.context.workflow_rollback = None
+        self.context.file_choice = None
+        self.context.language_dialogue = None
+        if command == "history":
+            return history_text()
+        lines = []
+        def deny(_):
+            raise ValueError("Read-only views cannot request write approval.")
+        handler = (handle_permission if command == "permissions" else
+                   handle_undo if command == "undo list" else handle_recovery)
+        if not handler(command, ask=deny, show=lines.append):
+            raise ValueError("Unsupported read-only view.")
+        return "\n".join(lines) or "No records."
+
+    def recover(self, text):
+        # This method is entered only by the direct GUI command box. It is
+        # not supplied to the router or model as a callable capability.
+        match = EXPLICIT_RECOVERY.fullmatch(text)
+        if match is None:
+            raise ValueError("Specify an explicit recovery or undo ID.")
+        action, record_id = (part.casefold() for part in match.groups())
+        self.context.clear()
+        self.window_session.clear()
+        lines = []
+        def ask(prompt):
+            request = ConfirmationRequest(action, RiskTier.DESTRUCTIVE, "\n".join(lines),
+                                          "Review the exact file and operation. Closing the dialog cancels.", prompt)
+            response = self.confirm(request)
+            return response if isinstance(response, str) else ""
+        handler = handle_recovery if action == "restore" else handle_undo
+        handler(f"{action} {record_id}", show=lines.append, ask=ask)
+        return "\n".join(lines) or "No action taken."
+
+    def route(self, text, read_command):
         from .router import route_request
         return route_request(text, planner=self.planner, context=self.context, apps=self.apps,
-                             window_session=self.window_session, read_command=terminal_only,
+                             window_session=self.window_session, read_command=read_command,
                              request_user=self.confirm)
 
     def append_result(self, text):
