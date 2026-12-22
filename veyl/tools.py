@@ -18,7 +18,8 @@ from .permissions import RiskTier
 from .registry import build_registry
 from .pdf_tools import PDF_TOOLS
 from .publication import _publish_new
-from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path
+from .path_policy import (AccessPolicy, PathDenied, prepare_paths, safe_path,
+                          file_identity, stat_identity, directory_witness)
 from .recovery import recoverable_delete
 
 
@@ -98,21 +99,51 @@ def copy_file(source: str, destination_folder: str) -> str:
     dest_dir = Path(args["destination_folder"])
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = AccessPolicy.load().check(dest_dir / src.name, write=True)
+    source_identity = file_identity(src)
+    directories = directory_witness(src.parent, dest_dir)
+    destination_dirs = directory_witness(dest_dir)
     staging = None
+    staging_identity = None
     try:
         with tempfile.NamedTemporaryFile(dir=dest_dir, delete=False) as stream:
             staging = Path(stream.name)
+            info = os.fstat(stream.fileno())
+            staging_identity = (info.st_dev, info.st_ino)
             with src.open("rb") as original:
+                before = os.fstat(original.fileno())
+                if stat_identity(before) != source_identity:
+                    raise PathDenied("Source changed before copying.")
                 shutil.copyfileobj(original, stream)
+                after = os.fstat(original.fileno())
+                if (stat_identity(after) != source_identity
+                        or before.st_ctime_ns != after.st_ctime_ns):
+                    raise PathDenied("Source changed during copying.")
             stream.flush()
             os.fsync(stream.fileno())
+        def recheck():
+            policy = AccessPolicy.load()
+            prepare_paths("copy_file", args, policy)
+            staged_info = safe_path(staging).stat()
+            if (staged_info.st_dev, staged_info.st_ino) != staging_identity:
+                raise PathDenied("Staged copy was replaced.")
+            if (file_identity(src) != source_identity
+                    or directory_witness(src.parent, dest_dir) != directories):
+                raise PathDenied("Source or folder changed during copying.")
+        recheck()
         shutil.copystat(src, staging)
-        dest = AccessPolicy.load().check(dest, write=True)
-        _publish_new(staging, dest)
+        recheck()
+        _publish_new(safe_path(staging), dest)
         return str(dest)
     finally:
-        if staging is not None and staging.exists():
-            staging.unlink()
+        if staging is not None:
+            # Do not unlink an unrelated file placed at the staging pathname.
+            try:
+                if directory_witness(dest_dir) == destination_dirs:
+                    info = safe_path(staging).stat()
+                    if (info.st_dev, info.st_ino) == staging_identity:
+                        staging.unlink()
+            except (OSError, PathDenied):
+                pass
 
 
 def rename_file(source: str, new_name: str) -> str:
