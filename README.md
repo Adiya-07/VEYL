@@ -1,6 +1,6 @@
 # VEYL — Local AI Desktop Assistant
 
-Phase 4.1 | On-demand Windows screen OCR — development candidate
+Phase 4.2 | Targeted Windows screen OCR and text location — development candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
 
@@ -175,6 +175,37 @@ multi-step instructions. The bounded workflow engine below can combine
 supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
+
+## Phase 4.2 — Targeted screen reading and text location (Windows)
+
+Use the same optional Tesseract setup described below. Examples:
+
+```text
+read left half of my screen
+scan center of screen
+read screen region 100,200,500,300
+find Settings on screen
+locate "Save as" on the right half of screen
+find "Search" on screen region 100,200,500,300
+```
+
+Named regions include the top, bottom, left and right halves, and the center
+(the middle half of each dimension). Custom regions use x, y, width, height in
+primary screenshot pixels; out-of-bounds rectangles are refused, not clipped.
+Every request needs fresh consent. VEYL briefly captures the primary display
+in memory, then crops to the requested region **before** grayscale conversion,
+resizing and encoding. Only that crop is passed to OCR. No additional Ollama
+call or new dependency is required; smaller regions reduce OCR input work.
+
+Text location uses Tesseract's word boxes, matching contiguous recognized
+words on the same line, case-insensitively and ignoring punctuation at word
+edges. Quote multiword searches. Results give only matching locations and
+their lowest word OCR score (0–100), with up to 20 matches displayed. Positions
+are approximate captured-image pixel boxes, not DPI-aware desktop click
+coordinates. A missing match is not proof that the text is absent. No clicks,
+background monitoring, arbitrary visual reasoning, or model-triggered screen
+capture are enabled. Nothing from the screen is saved or sent to a model by
+this feature; displayed text and the requested phrase remain in scrollback.
 
 ## Phase 4.1 — On-demand screen text recognition (Windows)
 
@@ -591,6 +622,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | ollama_planner.py, semantic.py | Local model intent extraction, validation and resolution |
 | performance.py, benchmark.py | Bounded timing diagnostics and disposable local/live benchmarks |
 | screen_context.py | Direct-only, freshly approved Windows screen OCR |
+| screen_search.py | Region geometry, bounded OCR word parsing and literal text location |
 | session.py | Verified short-term file context |
 | workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
 | workflow_recovery.py | Local workflow journal, explicit rollback review and conservative reverse execution |
@@ -603,6 +635,8 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | state.py | Installation compatibility and state paths |
 
 ## Verification
+
+Phase 4.1 was merged in [PR #23](https://github.com/Adiya-07/VEYL/pull/23). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50964983431) passed on Windows and Ubuntu.
 
 Phase 3.5.5 was merged in [PR #22](https://github.com/Adiya-07/VEYL/pull/22). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50843864235) passed on Windows and Ubuntu. Phase 4 work requires fresh regression and interactive Windows capture testing.
 
@@ -637,7 +671,7 @@ These are manual checks, not reported as passed by the automated suite.
 - Phase 1.5: hybrid routing, reliability, recovery, short-term context and performance.
 - Phase 2: file transformation (PDF, conversion/compression, image, media) with on-demand interactive editing; no content generation.
 - Phase 3: expanded application discovery and control beyond the initial Windows allowlist.
-- Phase 4: screen understanding and memory; 4.1 starts with explicitly approved local screen OCR.
+- Phase 4: screen understanding and memory; 4.1 adds explicitly approved local screen OCR; 4.2 adds targeted regions and literal text location.
 - Phase 5: voice and proactive assistance.
 - Long-term goal: a local AI-native desktop interaction layer.
 
