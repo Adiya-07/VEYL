@@ -3,6 +3,7 @@ import json
 import os
 import stat
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 MODES = {"read_write", "read_only", "blocked"}
@@ -98,6 +99,26 @@ def directory_witness(*directories):
                 raise PathDenied("An identifiable regular directory is required.")
             identities[part] = (info.st_dev, info.st_ino)
     return identities
+
+
+@dataclass(frozen=True)
+class DirectoryGuard:
+    """Shared check for trusted handlers that stage files or request consent."""
+    directories: tuple[Path, ...]
+    identities: tuple
+
+    @classmethod
+    def capture(cls, *directories):
+        unique = tuple(dict.fromkeys(Path(directory) for directory in directories))
+        return cls(unique, tuple(directory_witness(*unique).items()))
+
+    @classmethod
+    def for_files(cls, *files):
+        return cls.capture(*(Path(file).parent for file in files))
+
+    def check(self):
+        if tuple(directory_witness(*self.directories).items()) != self.identities:
+            raise PathDenied("Approved folder changed. Choose the destination again.")
 
 
 def operation_directories(name, args):

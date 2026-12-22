@@ -78,7 +78,7 @@ def photos_to_pdf(items, destination):
     if sum(width * height for _, _, (width, height) in items) > _MAX_PIXELS:
         raise PathDenied("Choose photos totaling at most 24 megapixels.")
     state = selection_state([path for path, _, _ in items], [destination])
-    inputs, (target,) = state
+    inputs, (target,), _ = state
     if inputs != tuple((path, identity) for path, identity, _ in items):
         raise PathDenied("A photo changed. Select it again.")
     with tempfile.TemporaryDirectory(dir=target.parent, prefix=".veyl-photos-") as folder:

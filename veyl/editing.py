@@ -10,7 +10,7 @@ import tempfile
 from uuid import uuid4
 from pathlib import Path
 
-from .path_policy import AccessPolicy, PathDenied, safe_path
+from .path_policy import AccessPolicy, PathDenied, safe_path, DirectoryGuard
 from .publication import _publish_new
 from .undo import _fingerprint
 
@@ -42,6 +42,7 @@ def preserve_original(source, expected_identity):
     if _selection_identity(source) != expected_identity:
         raise PathDenied("Original changed before backup.")
     before = _fingerprint(source)
+    folders = DirectoryGuard.for_files(source)
     target = policy.check(source.with_name(
         f"veyl-backup-{uuid4().hex[:12]}-{source.name}"), write=True)
     if target.exists():
@@ -60,6 +61,7 @@ def preserve_original(source, expected_identity):
                 or _fingerprint(source) != before):
             raise PathDenied("Original or permission changed before backup.")
         policy.check(source.parent, write=True)
+        folders.check()
         _publish_new(staged, target)
     if _fingerprint(target)["sha256"] != before["sha256"]:
         raise PathDenied("Published backup failed verification.")
@@ -84,6 +86,7 @@ def transform_file(source, destination, transform, validate, *, replace_identity
     if expected_identity is not None and _selection_identity(source) != expected_identity:
         raise PathDenied("The selected original changed.")
     before = _fingerprint(source)
+    folders = DirectoryGuard.for_files(source, destination)
 
     # Work beside the destination so final publication is on the same volume.
     # Temporary files are removed after ordinary success, failure or cancellation.
@@ -98,12 +101,15 @@ def transform_file(source, destination, transform, validate, *, replace_identity
         if _fingerprint(source) != before or _fingerprint(snapshot)["sha256"] != before["sha256"]:
             raise PathDenied("Input changed during staging.")
 
+        folders.check()
         transform(snapshot, output)
+        folders.check()
         # Reject links, directories and special files before format validation.
         output = safe_path(output)
         fingerprint = _fingerprint(output)
         if validate(output) is not True:
             raise PathDenied("Edited output failed validation.")
+        folders.check()
         if _fingerprint(output) != fingerprint:
             raise PathDenied("Output changed during validation.")
         with output.open("r+b") as stream:
@@ -124,7 +130,9 @@ def transform_file(source, destination, transform, validate, *, replace_identity
             if (_check_paths(source, destination, replace=True) != (source, destination)
                     or _fingerprint(source) != before):
                 raise PathDenied("Original changed after backup; replacement refused.")
+            folders.check()
             os.replace(output, destination)
         else:
+            folders.check()
             _publish_new(output, destination)
         return str(destination)

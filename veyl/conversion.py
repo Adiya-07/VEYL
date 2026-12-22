@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 from .editing import _check_paths
 from .images import inspect_image, convert_image, photos_to_pdf
-from .path_policy import PathDenied
+from .path_policy import PathDenied, DirectoryGuard
 from .permissions import confirm, RiskTier
 from .documents import PAIRS as DOCUMENT_PAIRS, convert_document
 from .session import _selection_identity
@@ -50,10 +50,12 @@ def convert_file(source, destination, *, request_user=None):
     document = pair in DOCUMENT_PAIRS
     media = pair in MEDIA_PAIRS
     item = _selection_identity(source) if document or media else inspect_image(source)
+    folders = DirectoryGuard.for_files(source, target)
     if not confirm("convert_file", {"source": str(source), "destination": str(target),
                                    "format": pair[1], "original": "preserved",
                                    "note": "Text/data only; formatting may be lost." if document else "Primary video/audio streams; re-encoded copy." if media else "Image copy"},
                    RiskTier.REVERSIBLE_WRITE, request_user=request_user):
         return None
+    folders.check()
     # Adapters recheck permissions, identity and output availability.
     return adapter(source, target, pair, item) if document or media else adapter(item, target)

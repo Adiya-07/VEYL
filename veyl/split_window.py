@@ -32,7 +32,7 @@ def split_copy(item, after, destination, confirm, *, replace=False):
     if type(after) is not int or not 1 <= after < count:
         raise PathDenied(f"Choose a page from 1 to {count - 1}.")
     state = selection_state([source], [destination])
-    inputs, (target,) = state
+    inputs, (target,), _ = state
     if inputs != ((source, identity),):
         raise PathDenied("The selected PDF changed. Choose it again.")
     if replace:

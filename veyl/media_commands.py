@@ -6,7 +6,7 @@ from .conversion_commands import PREFIX, SRC, REF, TAIL, resolve_source, resolve
 from .language import _TOKEN, _unquote
 from .media import FORMATS, VIDEO, transform_media
 from .editing import _check_paths
-from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
+from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied, DirectoryGuard
 from .permissions import confirm, RiskTier
 from .nlu import is_negated
 from .resolver import AmbiguousFile, clarify
@@ -62,11 +62,13 @@ def run_media_command(text, context=None, *, policy=None, workspace=None, reques
             start = _seconds(fields["start"]) if operation == "trim" else None
             end = _seconds(fields["end"]) if operation == "trim" else None
             quality = int(fields.get("quality") or (32 if operation == "compress" else 23))
+            folders = DirectoryGuard.for_files(source, target)
             if not confirm("media_" + operation, {"source": str(source), "destination": str(target),
                        "start_seconds": start, "end_seconds": end, "quality": quality,
                        "note": "Re-encoded primary streams; original preserved."},
                        RiskTier.REVERSIBLE_WRITE, request_user=request_user):
                 return "Media operation cancelled."
+            folders.check()
             result = transform_media(source, target, (src, dst), identity, start=start, end=end,
                                      quality=quality, smaller=operation == "compress")
             if context is not None:

@@ -62,7 +62,7 @@ def selection_state(sources, destinations, *, replace=False):
     """Capture ordered identities and approved new output paths for confirmation."""
     from .editing import _check_paths
     from .session import _selection_identity
-    from .path_policy import AccessPolicy
+    from .path_policy import AccessPolicy, DirectoryGuard
 
     if not sources or not destinations:
         raise PathDenied("Specify inputs and outputs.")
@@ -73,7 +73,7 @@ def selection_state(sources, destinations, *, replace=False):
         if len(destinations) != 1 or target not in [path for path, _ in inputs]:
             raise PathDenied("Choose one of the selected originals to replace.")
         _check_paths(target, target, replace=True)
-        return inputs, (target,)
+        return inputs, (target,), DirectoryGuard.for_files(*(p for p, _ in inputs), target)
     inputs = []
     for source in sources:
         checked, _ = _check_paths(source, destinations[0])
@@ -81,11 +81,12 @@ def selection_state(sources, destinations, *, replace=False):
     outputs = tuple(_check_paths(inputs[0][0], path)[1] for path in destinations)
     if len(set(outputs)) != len(outputs):
         raise PathDenied("Each part requires a distinct output filename.")
-    return tuple(inputs), outputs
+    return tuple(inputs), outputs, DirectoryGuard.for_files(*(p for p, _ in inputs), *outputs)
 
 
 def recheck_selection(state, *, replace=False):
     """Reload current policy and verify every identity before staging or publication."""
-    inputs, outputs = state
+    inputs, outputs, folders = state
+    folders.check()
     if selection_state([path for path, _ in inputs], outputs, replace=replace) != state:
         raise PathDenied("A selected PDF changed. Select the inputs again.")

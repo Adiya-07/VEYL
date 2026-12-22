@@ -5,7 +5,7 @@ from pathlib import Path
 from .images import _FORMATS, inspect_image, edit_image, resize_image, compress_image
 from .conversion_commands import PREFIX, REF, SRC, TAIL, resolve_source, resolve_output
 from .language import _TOKEN, _unquote
-from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
+from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied, DirectoryGuard
 from .permissions import confirm, RiskTier
 from .nlu import is_negated
 from .resolver import AmbiguousFile, clarify
@@ -67,8 +67,10 @@ def run_image_command(text, context=None, *, policy=None, workspace=None, reques
             else:
                 value = int(fields.get("quality") or 75)
                 args.update(quality=value, warning="Lossy compression; original preserved.")
+            folders = DirectoryGuard.for_files(source, target)
             if not confirm("image_" + operation, args, RiskTier.REVERSIBLE_WRITE, request_user=request_user):
                 return "Image operation cancelled."
+            folders.check()
             if operation == "resize":
                 result = resize_image(item, target, value)
             elif operation == "rotate":

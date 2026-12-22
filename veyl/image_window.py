@@ -6,7 +6,7 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import ImageTk
 
 from .images import inspect_image, photos_to_pdf, preview_image, resize_image
-from .path_policy import DEFAULT_WORKSPACE
+from .path_policy import DEFAULT_WORKSPACE, DirectoryGuard
 
 _IMAGE_FILES = [("Images", "*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff")]
 
@@ -121,14 +121,17 @@ class ImageWindow:
         if not target:
             return
         try:
+            folders = DirectoryGuard.for_files(*(item[0] for item in self.items), target)
             if self.resize:
                 if not messagebox.askyesno("Confirm resize", f"Resize to {width} pixels wide?\nSave to {target}?", parent=self.root):
                     return
+                folders.check()
                 result = resize_image(self.items[0], target, width)
             else:
                 order = "\n".join(f"{i}. {item[0]}" for i, item in enumerate(self.items, 1))
                 if not messagebox.askyesno("Confirm photo order", f"{order}\n\nSave to {target}?", parent=self.root):
                     return
+                folders.check()
                 result = photos_to_pdf(self.items, target)
         except Exception as exc:
             messagebox.showerror("Could not save", str(exc), parent=self.root)

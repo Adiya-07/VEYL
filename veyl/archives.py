@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from .path_policy import AccessPolicy, PathDenied, safe_path
+from .path_policy import AccessPolicy, PathDenied, safe_path, DirectoryGuard
 from .permissions import confirm, RiskTier
 from .publication import _publish_new
 from .session import _selection_identity
@@ -119,10 +119,12 @@ def extract_zip(source, destination, *, request_user=None):
     if source == target:
         raise PathDenied("Choose a new output directory.")
     entries = inspect_zip(source)
+    folders = DirectoryGuard.for_files(source, target)
     if not confirm("extract_zip", {"source": str(source), "destination": str(target),
                                   "entries": len(entries), "expanded_bytes": sum(n for _, n in entries)},
                    RiskTier.REVERSIBLE_WRITE, request_user=request_user):
         return None
+    folders.check()
     _check_source(source, identity)
     _target(target)
     with tempfile.TemporaryDirectory(prefix=".veyl-zip-", dir=target.parent) as tmp:
@@ -160,6 +162,7 @@ def extract_zip(source, destination, *, request_user=None):
             for _, parts in members:
                 for i in range(1, len(parts) + 1):
                     policy.check(target.joinpath(*parts[:i]), write=True)
+        folders.check()
         _publish_directory(safe_path(stage), target)
     return str(target)
 
@@ -212,11 +215,14 @@ def create_zip(sources, destination, *, request_user=None):
     records, directories = _collect(sources)
     if any(target == p or p in target.parents for p, _ in directories):
         raise PathDenied("Save outside the selected folder.")
+    folders = DirectoryGuard.capture(target.parent, *(p.parent for p, _, _ in records),
+                                     *(p for p, _ in directories))
     if not confirm("create_zip", {"sources": [str(p) for p in sources],
                                   "destination": str(target), "files": len(records),
                                   "bytes": sum(i[2] for _, _, i in records)},
                    RiskTier.REVERSIBLE_WRITE, request_user=request_user):
         return None
+    folders.check()
     if _collect(sources) != (records, directories):
         raise PathDenied("Archive inputs changed.")
     _target(target)
@@ -236,5 +242,6 @@ def create_zip(sources, destination, *, request_user=None):
         if _collect(sources) != (records, directories):
             raise PathDenied("Archive inputs changed.")
         _target(target)
+        folders.check()
         _publish_new(safe_path(stage), target)
     return str(target)

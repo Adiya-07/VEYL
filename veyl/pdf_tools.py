@@ -2,7 +2,7 @@
 from pathlib import Path
 from pypdf import PdfReader, PdfWriter
 from .editing import transform_file
-from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path
+from .path_policy import AccessPolicy, PathDenied, prepare_paths, safe_path, DirectoryGuard
 from .permissions import RiskTier
 
 MAX_BYTES = 100 * 1024 * 1024
@@ -39,6 +39,7 @@ def pdf_create(path, pages=1):
     policy.check(target.parent, write=True)
     if target.suffix.lower() != ".pdf" or type(pages) is not int or not 1 <= pages <= MAX_PAGES:
         raise PathDenied("Specify a PDF and a valid page count.")
+    folders = DirectoryGuard.for_files(target)
     with TemporaryDirectory(dir=target.parent) as folder:
         staged = Path(folder) / "blank.pdf"
         writer = PdfWriter()
@@ -50,6 +51,7 @@ def pdf_create(path, pages=1):
                 raise PathDenied("PDF verification failed.")
         policy = AccessPolicy.load()
         policy.check(target.parent, write=True)
+        folders.check()
         _publish_new(safe_path(staged), policy.check(target, write=True))
     return str(target)
 
@@ -133,8 +135,10 @@ def replace_pdf_edit(name, args, *, request_user=None, expected_identity=None):
     identity = _selection_identity(source)
     if expected_identity is not None and identity != expected_identity:
         raise PathDenied("Selected PDF changed before replacement approval.")
+    folders = DirectoryGuard.for_files(source)
     if not confirm("replace_pdf", {"original": str(source), "edit": name, "backup": "Verified veyl-backup-* sibling copy"}, RiskTier.DESTRUCTIVE, request_user=request_user):
         return "Replacement cancelled."
+    folders.check()
     mode = name.removeprefix("pdf_")
     first_key = {"insert": "position", "extract": "start"}.get(mode, "page")
     last = args.get("pages", args.get("end"))

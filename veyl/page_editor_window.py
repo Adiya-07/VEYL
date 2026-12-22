@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from .merge_window import confirm_replacement, inspect_input, preview_page
 from .page_editor import save_added_text, save_page_order, text_bytes
 from .pdf_correction import save_text_correction
-from .path_policy import DEFAULT_WORKSPACE, PathDenied
+from .path_policy import DEFAULT_WORKSPACE, PathDenied, DirectoryGuard
 
 
 class PageEditorWindow:
@@ -240,7 +240,13 @@ class PageEditorWindow:
             return
         source = self.item[0]
         if replace:
-            if not confirm_replacement("Replace original", f"Replace {source} with the reordered PDF?"):
+            try:
+                folders = DirectoryGuard.for_files(source)
+                if not confirm_replacement("Replace original", f"Replace {source} with the reordered PDF?"):
+                    return
+                folders.check()
+            except (OSError, PathDenied) as exc:
+                messagebox.showerror("Could not save PDF", str(exc))
                 return
             target = source
         else:
