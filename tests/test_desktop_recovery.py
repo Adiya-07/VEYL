@@ -41,7 +41,7 @@ class DesktopRecoveryTests(unittest.TestCase):
         recovery_id = self.delete()
         self.assertIn(recovery_id, self.gui.run("recycle bin"))
         self.assertIn(recovery_id, self.gui.run("lemme see what i deleted"))
-        self.assertIn(str(self.work), self.gui.run("show permissions"))
+        self.assertIn(repr(str(self.work)), self.gui.run("show permissions"))
         self.assertIn("No undo history", self.gui.run("undo list"))
         self.assertIn("7 days", self.gui.run("retention"))
         self.gui.confirm.assert_not_called()
