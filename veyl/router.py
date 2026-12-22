@@ -12,6 +12,7 @@ from .language import run_file_intent
 from .media_commands import run_media_command
 from .pdf_commands import run_pdf_command
 from .semantic import run_local_intent
+from .screen_context import run_screen_command
 from .understanding import propose, unsafe_request
 from .nlu import is_negated
 from .routing_types import NEEDS_UNDERSTANDING
@@ -60,6 +61,12 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
     try:
         if is_negated(text) or unsafe_request(text):
             return "No action taken. Please clarify your request."
+        # Screen pixels require a direct user request, never a model-generated
+        # follow-up, workflow step, or OCR-derived command.
+        if allow_model:
+            screen = run_screen_command(text, request_user=request_user)
+            if screen is not None:
+                return screen
         workflow = offer_workflow(text, context, planner.understand if allow_model else None)
         if workflow is not None:
             return workflow

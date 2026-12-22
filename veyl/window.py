@@ -136,7 +136,8 @@ class VeylWindow:
         if request.tier == RiskTier.DESTRUCTIVE:
             return simpledialog.askstring("Confirm action", f"{request.plan}\n\n{request.warning}\n\n{request.prompt}",
                                           parent=self.root)
-        confirmed = messagebox.askyesno("Confirm action", request.plan, parent=self.root)
+        detail = request.plan + (f"\n\n{request.warning}" if request.warning else "")
+        confirmed = messagebox.askyesno("Confirm action", detail, parent=self.root)
         return "y" if confirmed else None
 
     def classify_conversion(self, text):
