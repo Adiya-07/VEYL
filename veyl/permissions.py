@@ -72,11 +72,18 @@ def confirm(action_name: str, args: dict, tier: RiskTier, *, request_user=None) 
     if tier == RiskTier.REVERSIBLE_WRITE:
         request = ConfirmationRequest(action_name, tier, plan, "", "Proceed? [y/N]: ")
     elif tier == RiskTier.SENSITIVE_READ:
-        request = ConfirmationRequest(
-            action_name, tier, plan,
-            "This may reveal private visible text. Approve only when the intended content is on screen. "
-            "The OCR result will be displayed in this session.",
-            "Capture once? [y/N]: ")
+        if action_name == "inspect_controls":
+            request = ConfirmationRequest(
+                action_name, tier, plan,
+                "Control labels may reveal private visible text. Approve only for the intended window. "
+                "The accessibility result will be displayed in this session.",
+                "Inspect once? [y/N]: ")
+        else:
+            request = ConfirmationRequest(
+                action_name, tier, plan,
+                "This may reveal private visible text. Approve only when the intended content is on screen. "
+                "The OCR result will be displayed in this session.",
+                "Capture once? [y/N]: ")
     elif tier == RiskTier.DESTRUCTIVE:
         warning = ("This moves the file to the recycle bin. Unpinned files expire automatically; restore is user-controlled."
                    if action_name == "delete_file" else "This cannot be easily undone.")
