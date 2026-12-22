@@ -430,6 +430,7 @@ Longer retention can reduce repeat load delays but keeps model memory occupied.
 | `VEYL_OLLAMA_CONTEXT` | `4096` | 4096–8192 tokens; larger context costs memory |
 | `VEYL_OLLAMA_THREADS` | Ollama default | 1–64, only tune after measurement |
 | `VEYL_OLLAMA_PROMPT` | `compact` | `full` for previous prompt |
+| `VEYL_OLLAMA_TIMEOUT` | `180` seconds | 15–600 seconds per HTTP inactivity period |
 
 Invalid values use defaults with a warning in performance status.
 Example PowerShell setting for a lower-residency session:
@@ -696,6 +697,13 @@ Use a clean virtual environment; upgrade these pins deliberately and run
 both CI jobs before accepting an update. Windows-only COM remains
 conditional. This is a version constraint set, not a hash-verified
 package lock or a pin for the external Ollama server, model, or Poppler.
+
+Model requests, explicit warm-up and benchmark model-status queries use a
+finite HTTP inactivity timeout (default 180 seconds, connection up to 5
+seconds). A stalled model fails cleanly without authorizing an operation.
+This is not a hard wall-clock limit or an instruction to stop Ollama's
+server-side computation. Explicit local commands continue working if the
+model is unavailable.
 
 ### Desktop responsiveness and bounded reads
 

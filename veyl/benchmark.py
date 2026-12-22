@@ -129,7 +129,7 @@ def model_residency(model, list_running):
 
 def live_benchmark():
     """Explicitly send only synthetic phrases and validate model proposals."""
-    from .ollama_planner import OllamaPlanner
+    from .ollama_planner import OllamaPlanner, model_status
     from .understanding import decode
 
     planner = OllamaPlanner()
@@ -165,11 +165,8 @@ def live_benchmark():
             row["error"] = type(exc).__name__
             row["expected_plan"] = False
         results.append(row)
-    try:
-        from ollama import ps
-        residency = model_residency(planner.model, ps)
-    except ImportError:
-        residency = {"status": "unavailable", "error": "ImportError"}
+    residency = model_residency(planner.model,
+                                lambda: model_status(timeout_seconds=planner.settings.timeout_seconds))
     return {"model": planner.model, "expected_plans": sum(row["expected_plan"] for row in results),
             "total_cases": len(results), "model_residency": residency,
             "prompt_profile": "compact" if planner.settings.compact_prompt else "full",

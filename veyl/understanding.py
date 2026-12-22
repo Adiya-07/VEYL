@@ -563,5 +563,7 @@ def propose(text, classify, context, dispatch):
         context.file_choice = None
         context.language_dialogue = Dialogue(plan, dispatch, monotonic() + 180)
         return context.language_dialogue.prompt()
+    except TimeoutError:
+        return "The local model timed out. No action taken. Check Ollama or try an explicit local command."
     except Exception:
         return "I couldn't safely interpret that request. Try an explicit command or clarify the details."
