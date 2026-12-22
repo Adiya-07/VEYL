@@ -779,6 +779,10 @@ Run this on Windows with Ollama running and a dedicated disposable workspace. Us
 
 These are manual checks, not reported as passed by the automated suite.
 
+## Control inspection reliability
+
+UI Automation control results are read-only point-in-time observations, not action handles. The worker checks live control role, visibility, process, bounds, and sensitive state around label retrieval, checks live enabled state, and refuses stale sensitive branches. Duplicate matches are explicitly ambiguous; a partial search cannot establish uniqueness. Extra provider calls can increase inspection latency; the existing timeout still applies. Real Windows provider and DPI behavior still requires manual testing before action planning.
+
 ## Known limitations
 
 - Application-level protection, not an operating-system sandbox. Concurrent filesystem changes can still race validation. Use a dedicated workspace, avoid broad sensitive grants and keep independent backups. Registered writes now recheck approved directory identities (including missing parents) after consent and undo snapshotting. Copy checks source identity during staging and refuses changed sources or replaced staging files. Undo and recovery also recheck affected directories and file identities. A shared directory guard applies the same checks to ZIP, conversion, image, media and PDF export paths, including explicit GUI approval boundaries. These checks reduce errors from concurrent changes but do not close every operating-system check/use race.

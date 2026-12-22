@@ -217,13 +217,18 @@ def inspect_controls(window, selector=Selector(), *, request_user=None):
         recheck()
         label = f' for "{clean_label(selector.label)}"' if selector.label is not None else ""
         lines = [f'Window: {area.label}. {len(records)} reported control(s){label}.',
-                 "Accessibility metadata only; approximate screen rectangles, not click targets."]
+                 "Accessibility metadata only; approximate screen rectangles, not click targets.",
+                 "This is a point-in-time inspection; controls may change or disappear."]
         for control in records:
             x1, y1, x2, y2 = control.bounds
             name = repr(control.name) if control.name else "(label not read or unavailable)"
             lines.append(f"{KINDS[control.kind]} {name}; "
                          f"{'enabled' if control.enabled else 'disabled'}; "
                          f"x={x1}, y={y1}, width={x2-x1}, height={y2-y1}")
+        if selector.label is not None and len(records) > 1:
+            lines.append("Multiple matching controls. No unique target; inspect a more specific window or role.")
+        if selector.label is not None and limited and len(records) == 1:
+            lines.append("One match reported, but uniqueness is not confirmed by a partial inspection.")
         if limited:
             lines.append(f"Partial inspection: bounded traversal ({visited} nodes). More controls may exist.")
         if not records:

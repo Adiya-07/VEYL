@@ -52,6 +52,19 @@ def _metadata_cache(automation):
     return cache
 
 
+def _live_branch(node, area, kind):
+    """Reject a branch whose provider identity or sensitive state has changed."""
+    return (node.CurrentProcessId == area.target.pid
+            and not node.CurrentIsPassword
+            and not node.CurrentIsOffscreen
+            and int(node.CurrentControlType) == kind)
+
+
+def _live_control(node, area, kind, box):
+    return (_live_branch(node, area, kind)
+            and _rect(node.CurrentBoundingRectangle) == box)
+
+
 def collect_controls(automation, area, selector):
     """Bounded control-view walk with metadata cache and selective name reads."""
     root = automation.ElementFromHandle(area.target.handle)
@@ -86,23 +99,36 @@ def collect_controls(automation, area, selector):
             box = _rect(node.CachedBoundingRectangle)
             if inside(box, area.bounds):
                 # Recheck sensitive/visibility state just before reading a label.
-                if (node.CurrentProcessId != area.target.pid
-                        or node.CurrentIsPassword or node.CurrentIsOffscreen
-                        or _rect(node.CurrentBoundingRectangle) != box):
+                if not _live_control(node, area, kind, box):
                     limited = True
                     continue
                 name = "" if kind == EDIT else clean_label(node.CurrentName)
+                # Do not expose a result if the role, visibility or bounds
+                # changed while the provider was fetching the label.
+                enabled = bool(node.CurrentIsEnabled)
+                if not _live_control(node, area, kind, box):
+                    limited = True
+                    continue
                 if selector.matches(kind, name):
-                    records.append(Control(kind, name, bool(node.CachedIsEnabled), box))
+                    records.append(Control(kind, name, enabled, box))
         if kind in {EDIT, 50020}:
             # Do not descend into text or edit fields; document containers may contain buttons.
             continue
         if depth >= MAX_DEPTH:
             limited = True
             continue
+        # A container can become hidden or sensitive after metadata was cached.
+        if not _live_branch(node, area, kind):
+            limited = True
+            continue
         child = walker.GetFirstChildElementBuildCache(node, cache)
         if child:
             stack.append((child, depth + 1))
+    # The approved root itself must still be the same visible, non-sensitive window.
+    if (root.CurrentProcessId != area.target.pid
+            or _hwnd(root.CurrentNativeWindowHandle) != area.target.handle
+            or root.CurrentIsPassword or root.CurrentIsOffscreen):
+        raise PathDenied("Accessibility root changed during inspection.")
     return {"controls": [asdict(record) for record in records], "limited": limited, "visited": visited}
 
 
