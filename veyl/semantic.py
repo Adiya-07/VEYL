@@ -86,8 +86,8 @@ def prepare_intent(data, policy, workspace, context=None):
 def _run_intent(data, read_command, policy, workspace, execute, context):
     intent = data["intent"]
     if intent in READ_COMMANDS:
-        read_command(READ_COMMANDS[intent])
-        return "Read-only request completed."
+        display = read_command(READ_COMMANDS[intent])
+        return display if isinstance(display, str) else "Read-only request completed."
     if intent == "clarify":
         return "Please specify one operation and the exact file or folder you mean."
     policy = AccessPolicy.load() if policy is None else policy
