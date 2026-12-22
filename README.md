@@ -1,6 +1,6 @@
 # VEYL — Local AI Desktop Assistant
 
-Phase 4.2 | Targeted Windows screen OCR and text location — development candidate
+Phase 4.3 | Window-aware screen OCR and performance refinements — development candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
 
@@ -176,6 +176,65 @@ supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
 
+## Phase 4.3 — Window-area OCR, faster searches and diagnostics
+
+Examples:
+
+```text
+read window Notepad
+read window "Report - Notepad"
+find Save as in Notepad window
+find "Save as" and "Settings" on screen
+where is Save as on my screen?
+is Settings visible on the right half of screen?
+screen performance
+screen performance reset
+```
+
+Window-area reading uses the existing top-level window inventory and physical
+DWM frame geometry. Resolve a unique visible title first; before and after the
+one approved primary-display capture, recheck identity, geometry, monitor
+dimensions and higher windows that overlap the rectangle. Hidden, minimized,
+cloaked, partly off-primary-display and known covered windows are refused.
+Keep VEYL and the confirmation dialogue out of the target window's area
+(e.g. place the windows side by side). VEYL does not activate or click the app.
+The selected rectangle is cropped from the visible primary display; OCR is
+not an app-internal accessibility read or a capture of hidden pixels.
+Transparent/rounded windows, unreported overlays and changes between native
+checks may affect visible pixels. These checks are conservative, not an OS
+security boundary. The primary display is briefly captured in memory even
+for a window or region; only the selected crop is encoded.
+
+The improved local parser accepts natural multiword searches and question
+forms. Quote ambiguous literal phrases and multiword window titles. Up to
+five quoted search phrases can share **one consent, one capture, one OCR
+subprocess and one word-table parse**. Duplicates are merged; each distinct
+phrase gets up to 20 matches or an explicit no-match result. Screen-specific
+unsupported requests are refused rather than passed to general file/model
+routing. No new Ollama request or runtime dependency is required.
+
+Both plain-text and location OCR now use one OpenMP thread by default
+(configurable to 1–4 with `VEYL_OCR_THREADS`). Generated-image benchmarks favored one thread for the sampled region, but
+full-screen timings varied between runs. The single-thread default limits CPU
+contention with Ollama; benchmark on your own laptop to choose the best value.
+Exactly uniform grayscale images skip encoding and the OCR subprocess.
+No fuzzy blank-detection heuristic or cached screen pixels are used.
+
+`screen performance` reports bounded, in-process aggregate capture,
+preparation and OCR/matching timings for the last 128 completed reads,
+excluding approval wait. It retains no pixels, recognized text, query or
+window identity. `screen performance reset` clears these timings.
+For a reproducible synthetic benchmark on your Windows laptop with optional
+Tesseract installed, run:
+
+```powershell
+python -m veyl.screen_benchmark --rounds 3
+```
+
+The benchmark compares one versus two threads on generated full and cropped
+images, includes encoding, OCR and phrase matching, and never captures the
+desktop. This is not a live GUI latency or OCR-accuracy guarantee.
+
 ## Phase 4.2 — Targeted screen reading and text location (Windows)
 
 Use the same optional Tesseract setup described below. Examples:
@@ -199,7 +258,7 @@ call or new dependency is required; smaller regions reduce OCR input work.
 
 Text location uses Tesseract's word boxes, matching contiguous recognized
 words on the same line, case-insensitively and ignoring punctuation at word
-edges. Quote multiword searches. Results give only matching locations and
+edges. Quote ambiguous searches (ordinary multiword phrases are supported). Results give only matching locations and
 their lowest word OCR score (0–100), with up to 20 matches displayed. Positions
 are approximate captured-image pixel boxes, not DPI-aware desktop click
 coordinates. A missing match is not proof that the text is absent. No clicks,
@@ -233,7 +292,8 @@ windows and unusual layouts may not be recognized accurately.
 The capture is restricted to the primary display, with a 16-megapixel limit
 checked after capture. OCR input is downscaled to at most 4 megapixels and 3000
 pixels on its longest side, converted to grayscale, and encoded in memory.
-The OCR process has a 15-second timeout and a two-thread OpenMP limit. Output
+The OCR process has a 15-second timeout and a configurable OpenMP thread limit
+(default one). Output
 is checked for size and capped at 12,000 characters and 200 lines for display.
 The image is closed after encoding; VEYL does not save screenshots, record OCR
 text in a workflow or memory database, or send the pixels or text to Ollama.
@@ -622,7 +682,9 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | ollama_planner.py, semantic.py | Local model intent extraction, validation and resolution |
 | performance.py, benchmark.py | Bounded timing diagnostics and disposable local/live benchmarks |
 | screen_context.py | Direct-only, freshly approved Windows screen OCR |
-| screen_search.py | Region geometry, bounded OCR word parsing and literal text location |
+| screen_search.py | Region geometry, bounded OCR word parsing and batch literal text location |
+| window_ocr.py | Conservative visible window rectangle resolution and stacking checks |
+| screen_performance.py, screen_benchmark.py | Content-free timings and generated-image benchmark |
 | session.py | Verified short-term file context |
 | workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
 | workflow_recovery.py | Local workflow journal, explicit rollback review and conservative reverse execution |
@@ -671,7 +733,7 @@ These are manual checks, not reported as passed by the automated suite.
 - Phase 1.5: hybrid routing, reliability, recovery, short-term context and performance.
 - Phase 2: file transformation (PDF, conversion/compression, image, media) with on-demand interactive editing; no content generation.
 - Phase 3: expanded application discovery and control beyond the initial Windows allowlist.
-- Phase 4: screen understanding and memory; 4.1 adds explicitly approved local screen OCR; 4.2 adds targeted regions and literal text location.
+- Phase 4: screen understanding and memory; 4.1 adds explicitly approved local screen OCR; 4.2 adds targeted regions and literal text location; 4.3 adds window-area reading, batch searches, and measured performance refinements.
 - Phase 5: voice and proactive assistance.
 - Long-term goal: a local AI-native desktop interaction layer.
 

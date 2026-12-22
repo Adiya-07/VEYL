@@ -66,7 +66,7 @@ def main():
     print("Type undo list to see reversible file operations; undo <ID> to reverse one.")
     print("Workflow recovery: workflow history, rollback last workflow.")
     print("Performance: performance status, performance reset, warm up model.")
-    print("Screen reader (Windows, optional OCR): screen status, read screen.")
+    print("Screen reader (Windows, optional OCR): screen status, read screen, find Save as on screen, read window Notepad, screen performance.")
     print("Optional persistent file memory: memory on, memory status, recall last output.")
     context = SessionContext()
     apps = AppController()

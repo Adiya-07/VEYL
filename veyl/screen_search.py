@@ -131,32 +131,43 @@ def _parse_words(raw, size):
     return lines
 
 
-def locate_text(raw, query, processed_size, crop):
-    """Return bounded matches plus total; map OCR boxes to original capture pixels."""
-    target = query_tokens(query)
+def locate_texts(raw, queries, processed_size, crop):
+    """Parse OCR once, then match up to five literal queries in one pass."""
+    if not 1 <= len(queries) <= 5:
+        raise PathDenied("Search for 1–5 phrases at a time.")
+    targets = [query_tokens(query) for query in queries]
+    by_first = defaultdict(list)
+    for index, target in enumerate(targets):
+        by_first[target[0]].append((index, target))
     px, py, right, bottom = crop
     crop_width, crop_height = right - px, bottom - py
     w, h = processed_size
     if min(w, h, crop_width, crop_height) <= 0:
         raise PathDenied("Invalid OCR location dimensions.")
-    matches = []
-    total = 0
+    matches = [[] for _ in targets]
+    totals = [0 for _ in targets]
     for _, line in sorted(_parse_words(raw, processed_size).items()):
         words = sorted(line.values(), key=lambda word: word.number)
         for start, first in enumerate(words):
-            group = words[start:start + len(target)]
-            if (tuple(word.text for word in group) != target
-                    or any(word.number != first.number + offset for offset, word in enumerate(group))):
-                continue
-            total += 1
-            if len(matches) >= MAX_MATCHES:
-                continue
-            left = min(word.box[0] for word in group)
-            top = min(word.box[1] for word in group)
-            x2 = max(word.box[2] for word in group)
-            y2 = max(word.box[3] for word in group)
-            box = (px + left * crop_width // w, py + top * crop_height // h,
-                   px + (x2 * crop_width + w - 1) // w,
-                   py + (y2 * crop_height + h - 1) // h)
-            matches.append(ScreenMatch(box, min(word.confidence for word in group)))
-    return matches, total
+            for index, target in by_first.get(first.text, ()):
+                group = words[start:start + len(target)]
+                if (tuple(word.text for word in group) != target
+                        or any(word.number != first.number + offset for offset, word in enumerate(group))):
+                    continue
+                totals[index] += 1
+                if len(matches[index]) >= MAX_MATCHES:
+                    continue
+                left = min(word.box[0] for word in group)
+                top = min(word.box[1] for word in group)
+                x2 = max(word.box[2] for word in group)
+                y2 = max(word.box[3] for word in group)
+                box = (px + left * crop_width // w, py + top * crop_height // h,
+                       px + (x2 * crop_width + w - 1) // w,
+                       py + (y2 * crop_height + h - 1) // h)
+                matches[index].append(ScreenMatch(box, min(word.confidence for word in group)))
+    return list(zip(matches, totals))
+
+
+def locate_text(raw, query, processed_size, crop):
+    """Single-phrase API, retaining the original result shape."""
+    return locate_texts(raw, (query,), processed_size, crop)[0]
