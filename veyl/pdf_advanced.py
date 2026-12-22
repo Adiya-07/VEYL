@@ -5,7 +5,8 @@ from pypdf.errors import PdfReadError
 
 from .language import _TOKEN, _unquote
 from .page_editor import save_bulk_pages, save_page_order
-from .path_policy import PathDenied
+from .path_policy import PathDenied, DirectoryGuard
+from .editing import _check_paths
 from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input, merge_copy
 from .permissions import RiskTier, confirm
@@ -116,9 +117,12 @@ def run_advanced_pdf(text, context, policy, workspace, resolve_output, request_u
                 suffix = {"rotate": "rotated", "remove": "removed", "extract": "extracted",
                           "rearrange": "reordered"}[operation]
                 output = resolve_output(fields.get("destination"), source, suffix)
+                source, output = _check_paths(source, output)
+                folders = DirectoryGuard.for_files(source, output)
                 detail = {"degrees_clockwise": angle} if angle is not None else {"pages": pages}
                 if not approve({"source": str(source), **detail, "save_to": str(output)}):
                     return "PDF operation cancelled."
+                folders.check()
                 if _selection_identity(policy.check(source)) != item[1]:
                     raise PathDenied("The selected PDF changed. Search again.")
                 result = (save_page_order(item, output, pages) if operation == "rearrange"

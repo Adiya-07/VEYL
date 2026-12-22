@@ -32,7 +32,7 @@ def merge_copy(items, output, confirm, *, replace=False):
     if len(items) < 2 or Path(output).suffix.lower() != ".pdf":
         raise PathDenied("Choose at least two PDFs and a new PDF filename.")
     state = selection_state([item[0] for item in items], [output], replace=replace)
-    inputs, (target,) = state
+    inputs, (target,), _ = state
     if inputs != tuple((path, identity) for path, identity, _ in items):
         raise PathDenied("A selected file changed. Remove it and add it again.")
     if not confirm(inputs, target):
