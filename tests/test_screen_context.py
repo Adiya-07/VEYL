@@ -15,7 +15,16 @@ from veyl.path_policy import PathDenied, file_identity
 from veyl.permissions import RiskTier
 from veyl.router import route_request
 from veyl.session import SessionContext
+from veyl.screen_search import TSV_HEADER, ScreenRegion, locate_text
 from veyl.tools import TOOL_REGISTRY
+
+
+def synthetic_screen(size=(1920, 1080)):
+    image = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(image)
+    for y in range(0, size[1], 16):
+        draw.line((0, y, size[0] - 1, y), fill="#dddddd")
+    return image
 
 
 class ScreenTests(unittest.TestCase):
@@ -27,7 +36,7 @@ class ScreenTests(unittest.TestCase):
         self.exe.write_bytes(b"synthetic executable identity")
         self.setup = screen.OcrSetup(self.exe, file_identity(self.exe), "eng")
         self.mock_setup = self.enterContext(patch.object(screen, "_ocr_setup", return_value=self.setup))
-        self.capture = self.enterContext(patch.object(screen, "_capture_primary", side_effect=lambda: Image.new("RGB", (1920, 1080), "white")))
+        self.capture = self.enterContext(patch.object(screen, "_capture_primary", side_effect=synthetic_screen))
         self.recognize = self.enterContext(patch.object(screen, "_recognize", return_value="Report 123\nVisible text"))
         self.confirm = Mock(return_value="y")
 
@@ -108,7 +117,7 @@ class ScreenTests(unittest.TestCase):
         self.assertIsNone(screen.run_screen_command('"read screen"', request_user=self.confirm))
 
     def test_image_is_closed_and_ocr_resolution_is_bounded(self):
-        original = Image.new("RGB", (3840, 2160), "white")
+        original = synthetic_screen((3840, 2160))
         self.capture.side_effect = None
         self.capture.return_value = original
         reply = screen.read_screen(request_user=self.confirm)
@@ -140,6 +149,157 @@ class ScreenTests(unittest.TestCase):
     def test_empty_ocr_is_not_invented(self):
         self.recognize.return_value = " \n"
         self.assertIn("No readable text", screen.read_screen(request_user=self.confirm))
+
+    def test_named_region_crops_before_processing(self):
+        image = Image.new("RGB", (100, 80), "white")
+        ImageDraw.Draw(image).rectangle((50, 0, 99, 79), fill="black")
+        image.putpixel((10, 10), (128, 128, 128))
+        self.capture.side_effect = None
+        self.capture.return_value = image
+        reply = screen.run_screen_command("yo read the left half of my screen please", request_user=self.confirm)
+        self.assertIn("left half", reply)
+        self.assertIn("50 x 80", reply)
+        self.assertIn("left half", self.confirm.call_args.args[0].plan)
+        with Image.open(BytesIO(self.recognize.call_args.args[0])) as encoded:
+            self.assertEqual(encoded.size, (50, 80))
+            self.assertEqual(encoded.getextrema(), (128, 255))
+        self.capture.assert_called_once()
+        with self.assertRaises(ValueError):
+            image.getpixel((0, 0))
+
+    def test_custom_region_and_search_only_matching_locations(self):
+        self.recognize.return_value = TSV_HEADER + "\n" + (
+            "5\t1\t1\t1\t1\t1\t10\t20\t30\t25\t91\tSave\n"
+            "5\t1\t1\t1\t1\t2\t42\t20\t15\t25\t82\tas\n"
+            "5\t1\t1\t1\t1\t3\t65\t20\t50\t25\t90\tPRIVATE\n")
+        planner = Mock()
+        context = SessionContext(Mock())
+        reply = route_request('can you find "Save as" on screen region 100,200,500,300?',
+                              planner=planner, context=context, apps=Mock(), window_session=Mock(),
+                              read_command=Mock(), request_user=self.confirm)
+        self.assertIn("Found 1", reply)
+        self.assertIn("x=110, y=220, width=47, height=25", reply)
+        self.assertIn("not click coordinates", reply)
+        self.assertNotIn("PRIVATE", reply)
+        self.assertIn("matching locations only", self.confirm.call_args.args[0].plan)
+        self.assertTrue(self.recognize.call_args.kwargs["structured"])
+        self.capture.assert_called_once()
+        planner.understand.assert_not_called()
+        context.executor.assert_not_called()
+        self.assertIsNone(context.path)
+        self.assertIsNone(context.workflow)
+
+    def test_find_named_regions_and_prompt_wrappers(self):
+        self.recognize.return_value = TSV_HEADER + "\n"
+        for command in ('find Settings on screen', 'locate "Save as" on the right side of my screen',
+                        "search for 'Save as' in centre of screen please", "scan top half of screen",
+                        "read screen region 10, 20, 80, 90"):
+            with self.subTest(command=command):
+                # Empty TSV is valid; reads just display the test fixture.
+                reply = screen.run_screen_command(command, request_user=self.confirm)
+                self.assertIn("Primary display", reply)
+        self.assertEqual(self.capture.call_count, 5)
+
+    def test_invalid_or_declined_regions_do_not_ocr(self):
+        for command in ("read screen region -1,0,100,100",
+                        "read screen region 0,0,100,0", 'find "   " on screen'):
+            self.assertIn("unavailable", screen.run_screen_command(command, request_user=self.confirm))
+        self.confirm.assert_not_called()
+        self.capture.assert_not_called()
+        reply = screen.run_screen_command("read screen region 1900,0,100,100", request_user=self.confirm)
+        self.assertIn("outside the primary display", reply)
+        self.capture.assert_called_once()
+        self.recognize.assert_not_called()
+        self.confirm.return_value = "n"
+        self.assertIn("cancelled", screen.run_screen_command('find "Save as" on screen', request_user=self.confirm))
+        self.capture.assert_called_once()
+
+    def test_invalid_search_and_model_generated_search_do_not_capture(self):
+        self.assertIn("Quote literal", screen.run_screen_command("find Save and Settings on screen", request_user=self.confirm))
+        for command in ("don't find Save on screen", "find Save on screen then delete a.txt",
+                        "read left half of screen every minute"):
+            self.assertIsNone(screen.run_screen_command(command, request_user=self.confirm))
+        route_request("find Save on screen", planner=Mock(), context=SessionContext(Mock()),
+                      apps=Mock(), window_session=Mock(), read_command=Mock(),
+                      request_user=self.confirm, allow_model=False)
+        self.capture.assert_not_called()
+        self.confirm.assert_not_called()
+
+    def test_region_still_requires_full_capture_size_limit(self):
+        with patch.object(screen, "MAX_CAPTURE_PIXELS", 100):
+            self.assertIn("capture size limit", screen.read_screen(
+                region=ScreenRegion("region", (0, 0, 16, 16)), request_user=self.confirm))
+        self.recognize.assert_not_called()
+
+    def test_blank_capture_skips_ocr_for_read_and_search(self):
+        self.capture.side_effect = lambda: Image.new("RGB", (100, 80), "white")
+        for command in ("read screen", 'find Save on screen', "read center of screen"):
+            reply = screen.run_screen_command(command, request_user=self.confirm)
+            self.assertIn("OCR process skipped", reply)
+        self.recognize.assert_not_called()
+        self.assertEqual(self.confirm.call_count, 3)
+        self.assertEqual(self.capture.call_count, 3)
+
+    def test_batch_search_is_one_capture_and_one_parse(self):
+        self.recognize.return_value = TSV_HEADER + "\n" + (
+            "5\t1\t1\t1\t1\t1\t10\t20\t30\t25\t91\tSave\n"
+            "5\t1\t1\t1\t1\t2\t42\t20\t15\t25\t82\tas\n"
+            "5\t1\t1\t1\t2\t1\t65\t70\t50\t25\t90\tCancel\n"
+            "5\t1\t1\t1\t3\t1\t65\t100\t50\t25\t90\tPRIVATE\n")
+        with patch("veyl.screen_search._parse_words", wraps=__import__(
+                "veyl.screen_search", fromlist=["_parse_words"])._parse_words) as parser:
+            reply = screen.run_screen_command('find "Save as" and "Cancel" and "Missing" on screen',
+                                              request_user=self.confirm)
+        self.assertIn('Found 1 OCR match(es) for "Save as"', reply)
+        self.assertIn('Found 1 OCR match(es) for "Cancel"', reply)
+        self.assertIn('No matching text recognized for "Missing"', reply)
+        self.assertNotIn("PRIVATE", reply)
+        self.recognize.assert_called_once()
+        self.capture.assert_called_once()
+        self.confirm.assert_called_once()
+        parser.assert_called_once()
+
+    def test_conversational_queries_and_ambiguous_batch(self):
+        self.recognize.return_value = TSV_HEADER
+        for text in ("find Save as on screen", "where is Save as on my screen?",
+                     "is Save as visible on the left half of screen?"):
+            self.assertIn('No matching text recognized for "Save as"',
+                          screen.run_screen_command(text, request_user=self.confirm))
+        self.assertIn("Quote literal", screen.run_screen_command("find Save and Settings on screen",
+                                                                 request_user=self.confirm))
+        self.assertIn("1–5 phrases", screen.run_screen_command(
+            'find "a", "b", "c", "d", "e", "f" on screen', request_user=self.confirm))
+        self.assertEqual(self.capture.call_count, 3)
+
+    def test_screen_intents_do_not_fall_back_to_model(self):
+        planner = Mock()
+        for command, allow_model in (("read screen then delete report.txt", True),
+                                     ("find Save on screen", False),
+                                     ("read window Notepad", False),
+                                     ("read screen region 1,2", True)):
+            reply = route_request(command, planner=planner, context=SessionContext(Mock()),
+                                  apps=Mock(), window_session=Mock(), read_command=Mock(),
+                                  request_user=self.confirm, allow_model=allow_model)
+            self.assertIsNotNone(reply)
+        self.capture.assert_not_called()
+        self.confirm.assert_not_called()
+        planner.understand.assert_not_called()
+
+    def test_screen_performance_is_content_free_and_resettable(self):
+        screen.run_screen_command("screen performance reset")
+        self.recognize.return_value = "private text"
+        screen.read_screen(request_user=self.confirm)
+        self.capture.side_effect = lambda: Image.new("RGB", (100, 100), "white")
+        screen.read_screen(request_user=self.confirm)
+        stats = screen.run_screen_command("screen performance")
+        self.assertIn("last 2 completed reads", stats)
+        self.assertIn("Uniform-image OCR skips: 1", stats)
+        self.assertNotIn("private text", stats)
+        self.assertIn("Approval wait excluded", stats)
+        self.assertEqual(self.capture.call_count, 2)
+        screen.run_screen_command("screen performance reset")
+        self.assertIn("no completed screen reads", screen.run_screen_command("screen performance"))
+        self.assertEqual(self.capture.call_count, 2)
 
     def test_reentrant_capture_is_refused(self):
         def approve(_):
@@ -209,8 +369,31 @@ class OcrBackendTests(unittest.TestCase):
         self.assertFalse(kwargs["shell"])
         self.assertEqual(kwargs["timeout"], screen.OCR_TIMEOUT)
         self.assertEqual(kwargs["cwd"], str(self.root))
-        self.assertEqual(kwargs["env"]["OMP_THREAD_LIMIT"], "2")
+        self.assertEqual(kwargs["env"]["OMP_THREAD_LIMIT"], "1")
         self.assertEqual(list(self.root.iterdir()), [self.exe])
+
+    def test_structured_backend_arguments_and_output_limit(self):
+        with patch.object(screen.subprocess, "run", return_value=Mock(returncode=0, stdout=b"tsv")) as runner:
+            self.assertEqual(screen._recognize(b"png", self.setup, structured=True), "tsv")
+        self.assertEqual(runner.call_args.args[0],
+                         [str(self.exe), "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"])
+        with patch.object(screen.subprocess, "run", return_value=Mock(returncode=0, stdout=b"x"*20)), \
+                patch.object(screen, "MAX_TSV_BYTES", 10):
+            with self.assertRaisesRegex(PathDenied, "output exceeds"):
+                screen._recognize(b"png", self.setup, structured=True)
+
+    def test_configurable_ocr_threads_bounded(self):
+        with patch.object(screen, "_windows", return_value=True):
+            for value in ("0", "5", "1 2", "auto"):
+                with self.assertRaisesRegex(PathDenied, "VEYL_OCR_THREADS"):
+                    screen._ocr_setup({"VEYL_TESSERACT_PATH": str(self.exe),
+                                       "VEYL_OCR_THREADS": value})
+            setup = screen._ocr_setup({"VEYL_TESSERACT_PATH": str(self.exe),
+                                       "VEYL_OCR_THREADS": "3"})
+        self.assertEqual(setup.threads, 3)
+        with patch.object(screen.subprocess, "run", return_value=Mock(returncode=0, stdout=b"result")) as runner:
+            screen._recognize(b"png", setup)
+        self.assertEqual(runner.call_args.kwargs["env"]["OMP_THREAD_LIMIT"], "3")
 
     def test_executable_change_is_refused_before_ocr(self):
         self.exe.write_bytes(b"changed executable plus more")
@@ -253,6 +436,12 @@ class OcrBackendTests(unittest.TestCase):
         self.assertIn("SCREEN", raw)
         self.assertIn("12345", raw)
         self.assertEqual(size, (1000, 300))
+        raw_locations = screen._recognize(png, setup, structured=True)
+        matches, total = locate_text(raw_locations, "SCREEN TEST", size, (100, 200, 1100, 500))
+        self.assertEqual(total, 1)
+        x1, y1, x2, y2 = matches[0].box
+        self.assertTrue(140 < x1 < x2 < 1000)
+        self.assertTrue(230 <= y1 < y2 < 320)
 
 
 if __name__ == "__main__":

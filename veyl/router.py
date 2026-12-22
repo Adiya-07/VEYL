@@ -12,7 +12,7 @@ from .language import run_file_intent
 from .media_commands import run_media_command
 from .pdf_commands import run_pdf_command
 from .semantic import run_local_intent
-from .screen_context import run_screen_command
+from .screen_context import looks_like_screen_request, run_screen_command
 from .understanding import propose, unsafe_request
 from .nlu import is_negated
 from .routing_types import NEEDS_UNDERSTANDING
@@ -67,6 +67,9 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
             screen = run_screen_command(text, request_user=request_user)
             if screen is not None:
                 return screen
+        if looks_like_screen_request(text):
+            return ("Screen requests must be direct and supported. No action taken. "
+                    "Try read screen, find Save as on screen, or read window Notepad.")
         workflow = offer_workflow(text, context, planner.understand if allow_model else None)
         if workflow is not None:
             return workflow
