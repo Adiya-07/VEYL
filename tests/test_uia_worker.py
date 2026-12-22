@@ -26,8 +26,8 @@ class Node:
         self.CachedProcessId = self.CurrentProcessId = pid
         self.CachedIsPassword = self.CurrentIsPassword = password
         self.CachedIsOffscreen = self.CurrentIsOffscreen = offscreen
-        self.CachedControlType = kind
-        self.CachedIsEnabled = enabled
+        self.CachedControlType = self.CurrentControlType = kind
+        self.CachedIsEnabled = self.CurrentIsEnabled = enabled
         self.CachedBoundingRectangle = self.CurrentBoundingRectangle = SimpleNamespace(
             **dict(zip(("left", "top", "right", "bottom"), bounds)))
 
@@ -108,6 +108,49 @@ class UiaWorkerTests(unittest.TestCase):
         self.assertEqual(result["controls"], [])
         self.assertTrue(result["limited"])
         self.assertEqual(sum(node.name_reads for node in (a, b, c)), 0)
+
+    def test_enabled_state_is_live_not_cached(self):
+        node = Node("Save", enabled=True)
+        node.CurrentIsEnabled = False
+        result = worker.collect_controls(Automation(node), AREA, ui.Selector())
+        self.assertFalse(result["controls"][0]["enabled"])
+
+    def test_control_role_change_refuses_stale_label(self):
+        node = Node("private data")
+        node.CurrentControlType = ui.EDIT
+        result = worker.collect_controls(Automation(node), AREA, ui.Selector())
+        self.assertEqual(result["controls"], [])
+        self.assertEqual(node.name_reads, 0)
+        self.assertTrue(result["limited"])
+
+    def test_stale_sensitive_container_does_not_read_children(self):
+        child = Node("private data")
+        container = Node(kind=50033, children=(child,))
+        container.CurrentIsPassword = True
+        result = worker.collect_controls(Automation(container), AREA, ui.Selector())
+        self.assertEqual(result["controls"], [])
+        self.assertEqual(child.name_reads, 0)
+        self.assertTrue(result["limited"])
+
+    def test_control_changed_while_reading_label_is_discarded(self):
+        class ChangingNode(Node):
+            @property
+            def CurrentName(self):
+                self.CurrentIsPassword = True
+                return super().CurrentName
+        node = ChangingNode("private data")
+        result = worker.collect_controls(Automation(node), AREA, ui.Selector())
+        self.assertEqual(result["controls"], [])
+        self.assertTrue(result["limited"])
+
+    def test_root_becoming_sensitive_discards_all_records(self):
+        class ChangingNode(Node):
+            @property
+            def CurrentName(self):
+                self.parent.CurrentIsPassword = True
+                return super().CurrentName
+        with self.assertRaisesRegex(PathDenied, "root changed"):
+            worker.collect_controls(Automation(ChangingNode("private")), AREA, ui.Selector())
 
     def test_node_result_and_depth_limits(self):
         nodes = [Node(f"Item {i}") for i in range(7)]

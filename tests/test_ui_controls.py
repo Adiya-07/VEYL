@@ -126,6 +126,17 @@ class ControlCommandTests(unittest.TestCase):
         self.assertEqual(self.worker.call_count, 2)
         self.approve.assert_called_once()
 
+    def test_duplicate_matches_are_explicitly_ambiguous(self):
+        self.worker.return_value = ([BUTTON, replace(BUTTON, bounds=(100, 80, 180, 100))], False, 5)
+        reply = ui.run_control_command("find button Save as in window Notepad", request_user=self.approve)
+        self.assertIn("Multiple matching controls", reply)
+        self.assertIn("No unique target", reply)
+
+    def test_partial_single_match_not_claimed_unique(self):
+        self.worker.return_value = ([BUTTON], True, 400)
+        reply = ui.run_control_command("find button Save as in window Notepad", request_user=self.approve)
+        self.assertIn("uniqueness is not confirmed", reply)
+
     def test_no_match_and_partial_not_proof_absence(self):
         self.worker.return_value = ([], True, 400)
         reply = ui.run_control_command("find control Settings in Notepad window", request_user=self.approve)
