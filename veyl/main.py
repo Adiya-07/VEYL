@@ -67,6 +67,7 @@ def main():
     print("Workflow recovery: workflow history, rollback last workflow.")
     print("Performance: performance status, performance reset, warm up model.")
     print("Screen reader (Windows, optional OCR): screen status, read screen, find Save as on screen, read window Notepad, screen performance.")
+    print("Windows accessibility: controls status, list controls in window Notepad, find button Save in window Notepad.")
     print("Optional persistent file memory: memory on, memory status, recall last output.")
     context = SessionContext()
     apps = AppController()

@@ -1,6 +1,6 @@
 # VEYL — Local AI Desktop Assistant
 
-Phase 4.3 | Window-aware screen OCR and performance refinements — development candidate
+Phase 4.4 | Native Windows accessibility control inspection — development candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
 
@@ -175,6 +175,63 @@ multi-step instructions. The bounded workflow engine below can combine
 supported single operations. The actual interpretation quality depends on the
 local Ollama model; automated tests use controlled model responses to verify
 the schema, dialogue, and execution boundaries.
+
+## Phase 4.4 — Native Windows control inspection
+
+VEYL can enumerate selected interactive controls exposed by the Windows UI
+Automation (UIA) accessibility provider, without OCR or an Ollama inference.
+Install/update the regular requirements once; `comtypes` is a Windows-only
+lightweight COM binding used only in the short-lived accessibility worker.
+
+```text
+controls status
+list controls in window Notepad
+list buttons in Notepad window
+list checkboxes in window "Settings"
+find button "Save as" in window Notepad
+find control Settings in window Notepad
+where is menu item "File" in Notepad window?
+where is the Save as button in Notepad window?
+what buttons are in Notepad window?
+list edit fields in window Notepad
+```
+
+The title must resolve to one visible window completely on the primary
+display. Keep VEYL alongside it; covered windows are conservatively refused.
+Quote multiword window titles and action-like control labels (e.g. "Cancel").
+Every inspection asks for fresh consent. The selected window's handle,
+process, thread, title, bounds and overlap are checked before and after the
+worker inspection. The worker independently revalidates the selected area.
+Only same-process UIA control-view descendants reported on-screen and with
+physical rectangles inside the approved area are eligible.
+
+The worker caches a small set of geometry, type, process, visibility and
+enabled properties to reduce cross-process calls. It reads names selectively
+for supported interactive roles, never uses value/text patterns, skips
+reported password and off-screen branches, and does not read edit field
+names or values. Document containers may be traversed to discover interactive
+descendants; their document text is not requested. Provider-supplied names
+can still contain private text. Results show names, types, enabled state
+and approximate screen rectangles, not executable click targets.
+Exact case-insensitive label matching is used for search. No click, focus,
+typing, scroll, keyboard or control invocation is implemented.
+
+Traversal is capped at 400 nodes, depth 12 and 60 displayed controls. A
+12-second subprocess timeout bounds slow/unresponsive provider calls.
+The worker uses a fixed Python module and strict JSON, not shell commands;
+unrelated results and changed/ambiguous windows are refused. No screenshot,
+UI content cache, memory entry or model call is made; displayed labels may
+remain in the session scrollback. Some applications, embedded foreign-process
+content, elevated windows, and custom-drawn or unexposed controls may be
+missing. A partial or empty result is not proof that the target is absent.
+UIA providers can report inaccurate metadata, and windows can change between
+checks. A separate direct OCR request (e.g. `find Save as in Notepad window`)
+is available when appropriate; it asks for its own screen-capture consent.
+
+Windows CI checks COM library initialization without accessing the desktop;
+synthetic providers exercise traversal, bounds, privacy filters and routing.
+Live application accessibility and DPI behavior still require interactive
+Windows tests.
 
 ## Phase 4.3 — Window-area OCR, faster searches and diagnostics
 
@@ -684,6 +741,7 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | screen_context.py | Direct-only, freshly approved Windows screen OCR |
 | screen_search.py | Region geometry, bounded OCR word parsing and batch literal text location |
 | window_ocr.py | Conservative visible window rectangle resolution and stacking checks |
+| ui_controls.py, uia_worker.py | Direct consented control metadata inspection and bounded Windows COM worker |
 | screen_performance.py, screen_benchmark.py | Content-free timings and generated-image benchmark |
 | session.py | Verified short-term file context |
 | workflows.py | Bounded plan compilation, preview, dependency verification and step execution |
@@ -697,6 +755,8 @@ Fresh installations use ~/.veyl for application state. Existing ~/.nexus state a
 | state.py | Installation compatibility and state paths |
 
 ## Verification
+
+Phase 4.2–4.3 was merged in [PR #24](https://github.com/Adiya-07/VEYL/pull/24) and its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50969832904) passed on Windows and Ubuntu.
 
 Phase 4.1 was merged in [PR #23](https://github.com/Adiya-07/VEYL/pull/23). Its [post-merge regression run](https://github.com/Adiya-07/VEYL/actions/runs/50964983431) passed on Windows and Ubuntu.
 
@@ -733,7 +793,7 @@ These are manual checks, not reported as passed by the automated suite.
 - Phase 1.5: hybrid routing, reliability, recovery, short-term context and performance.
 - Phase 2: file transformation (PDF, conversion/compression, image, media) with on-demand interactive editing; no content generation.
 - Phase 3: expanded application discovery and control beyond the initial Windows allowlist.
-- Phase 4: screen understanding and memory; 4.1 adds explicitly approved local screen OCR; 4.2 adds targeted regions and literal text location; 4.3 adds window-area reading, batch searches, and measured performance refinements.
+- Phase 4: screen understanding and memory; 4.1 adds explicitly approved local screen OCR; 4.2 adds targeted regions and literal text location; 4.3 adds window-area reading, batch searches, and measured performance refinements; 4.4 adds read-only native accessibility control inspection.
 - Phase 5: voice and proactive assistance.
 - Long-term goal: a local AI-native desktop interaction layer.
 

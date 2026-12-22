@@ -13,6 +13,7 @@ from .media_commands import run_media_command
 from .pdf_commands import run_pdf_command
 from .semantic import run_local_intent
 from .screen_context import looks_like_screen_request, run_screen_command
+from .ui_controls import looks_like_control_request, run_control_command
 from .understanding import propose, unsafe_request
 from .nlu import is_negated
 from .routing_types import NEEDS_UNDERSTANDING
@@ -63,6 +64,12 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
             return "No action taken. Please clarify your request."
         # Screen pixels require a direct user request, never a model-generated
         # follow-up, workflow step, or OCR-derived command.
+        if allow_model:
+            controls = run_control_command(text, request_user=request_user)
+            if controls is not None:
+                return controls
+        if looks_like_control_request(text):
+            return "Control inspection must be a direct, supported user request. No action taken."
         if allow_model:
             screen = run_screen_command(text, request_user=request_user)
             if screen is not None:
