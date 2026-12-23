@@ -33,7 +33,7 @@ BANNER = r"""
     \_/   |_____|  |_|  |_____|
 
 VEYL — Phase 4.4 (local desktop assistant) — running locally via Ollama
-Type a request in plain English, 'history' for actions, or 'quit' to exit.
+Type 'help' for commands and examples, 'history' for actions, or 'quit' to exit.
 """
 
 

@@ -107,7 +107,26 @@ recycle bin
 
 Grounded conversational commands run entirely in Python, even when Ollama is unavailable. Other supported formulations may use the local model; unsupported requests are clarified. The CLI reports elapsed time, which may include user confirmation and model loading.
 
-Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension. When a standalone command such as `create a file called notes` or `create a file called notes in backup` does not specify an extension, VEYL asks for TXT, PDF (one blank page), or an intentionally extensionless empty file. Reply with the type or cancel; the choice expires after three minutes, and a new request abandons it. Selecting a type is not approval: the common executor still checks the final path and requests fresh confirmation. Explicit extensions (such as `notes.pdf`) bypass the type choice. Workflows still show literal planned filenames in their review; specify the extension in a multi-step request.
+Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension. When a standalone command such as `create a file called notes` or `create a file called notes in backup` does not specify an extension, VEYL asks for TXT, PDF (one blank page), DOCX (blank Word document), XLSX (blank Excel workbook), ZIP (empty archive), or an intentionally extensionless empty file. Reply with the type or cancel; the choice expires after three minutes, and a new request abandons it. Selecting a type is not approval: the common executor still checks the final path and requests fresh confirmation. Explicit extensions (such as `notes.pdf`) bypass the type choice. Workflows still show literal planned filenames in their review; specify the extension in a multi-step request.
+
+### Command help and valid blank documents
+
+Type `help` or `what can you do?` in either frontend to see topics.
+For example, `help files`, `help pdf`, `help conversion`, `help recovery`,
+`help permissions`, `help apps`, `help screen`, `help workflows`, and
+`help memory`. Conversion help lists the actual registered format pairs.
+Help never invokes the model or executes an operation. It cancels pending
+choices or plans but preserves the verified current file reference.
+
+Requests such as `create a Word document called report`, `create an Excel
+spreadsheet called budget`, `make a ZIP archive called empty`, and
+`create a text file called notes in Backup` resolve an explicit type
+and filename without AI. Conflicting extensions are refused rather than
+silently replaced. Creating DOCX, XLSX or ZIP produces a genuine,
+reopened-and-verified blank file, not a zero-byte placeholder. Known
+unsupported binary formats, such as PNG, MP4 and PPTX, refuse creation
+before approvals. Other ordinary extensions still create empty files;
+this does not imply their application format is valid.
 
 ## Conversational command understanding
 

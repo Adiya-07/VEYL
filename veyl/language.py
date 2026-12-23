@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .executor import execute_tool_call
-from .nlu import valid_component, request_body
+from .nlu import valid_component, request_body, is_negated, is_request_question
 from .resolver import resolve_unique, rename_target, AmbiguousFile, clarify
 
 READ_ALIASES = {
@@ -48,6 +48,60 @@ _CREATE_IN = re.compile(
     rf"(?:(?:yo|hey|bro|please)[, ]+)*create(?P<explicit> (?:a )?file(?: called)?)? (?P<name>{_TOKEN}) (?:in|inside) (?P<folder>{_TOKEN})(?: folder)?",
     re.IGNORECASE,
 )
+
+
+# Exact type names are user-supplied evidence, not model guesses. Longer
+# aliases come first so "word document" is not mistaken for "word".
+_TYPE_NAMES = {
+    "txt": ".txt", "txt file": ".txt", "text file": ".txt", "plain text file": ".txt",
+    "pdf": ".pdf", "pdf file": ".pdf", "pdf document": ".pdf",
+    "word document": ".docx", "word file": ".docx", "docx": ".docx", "docx file": ".docx",
+    "excel spreadsheet": ".xlsx", "excel workbook": ".xlsx", "excel file": ".xlsx",
+    "spreadsheet": ".xlsx", "xlsx": ".xlsx", "xlsx file": ".xlsx",
+    "zip": ".zip", "zip file": ".zip", "zip archive": ".zip",
+}
+_TYPE_PATTERN = "|".join(sorted(_TYPE_NAMES, key=len, reverse=True))
+_TYPED_CREATE = re.compile(
+    rf"(?:create|make|add) (?:an? )?(?:new |empty |blank )?(?P<kind>{_TYPE_PATTERN}) "
+    rf"(?:called|named) (?P<name>{_TOKEN})(?: (?:in|inside) (?P<folder>{_TOKEN})(?: folder)?)?",
+    re.I,
+)
+_TYPED_PREFIX = re.compile(rf"(?:create|make|add) (?:an? )?(?:new |empty |blank )?(?:{_TYPE_PATTERN})(?=\s|$)", re.I)
+
+
+def typed_creation(text):
+    """Return explicit typed name and optional folder; never replace a mismatched extension."""
+    if is_negated(text) or (text.rstrip().endswith("?") and not is_request_question(text)):
+        return None
+    match = _TYPED_CREATE.fullmatch(request_body(text))
+    if not match:
+        return None
+    name = _unquote(match["name"])
+    if (not name or name.casefold() in {"all", "everything", "anything", "it", "them", "this", "that", "file", "files", "folder", "folders"}
+            or name.endswith((" ", ".")) or (not _ABSOLUTE.match(name) and not valid_component(name))):
+        raise PathDenied("Specify an exact filename.")
+    extension = _TYPE_NAMES[match["kind"].casefold()]
+    suffix = Path(name).suffix.casefold()
+    if suffix and suffix != extension:
+        raise PathDenied(f"The requested file type requires {extension}, not {suffix}. Specify the intended filename.")
+    return name if suffix else name + extension, match["folder"]
+
+
+def looks_like_typed_creation(text):
+    return bool(_TYPED_PREFIX.match(request_body(text)))
+
+
+def _resolve_typed_creation(name, folder, policy, workspace):
+    if folder is None:
+        return _resolve(name, policy, True, workspace)
+    if not valid_component(name):
+        raise PathDenied("Use a simple filename when specifying a destination folder.")
+    workspace = Path(workspace)
+    base = (policy.check(workspace, write=True) if Path(_unquote(folder)) == Path(workspace.name)
+            else _resolve(folder, policy, True, workspace))
+    if not base.is_dir():
+        raise PathDenied("An existing destination folder is required.")
+    return policy.check(base / name, write=True)
 
 
 def _parse_create_in(match, policy, workspace):
@@ -103,6 +157,12 @@ def _resolve(token, policy, write, workspace):
 
 
 def parse_file_intent(text, policy=None, workspace=None):
+    typed = typed_creation(text)
+    if typed is not None:
+        policy = AccessPolicy.load() if policy is None else policy
+        workspace = DEFAULT_WORKSPACE if workspace is None else workspace
+        target = _resolve_typed_creation(*typed, policy, workspace)
+        return "create_file", {"path": str(target)}
     create = _CREATE_IN.fullmatch(text.strip())
     if create:
         policy = AccessPolicy.load() if policy is None else policy
@@ -138,6 +198,8 @@ def run_file_intent(text, execute=None, context=None):
     except (PathDenied, OSError) as exc:
         return f"Path blocked or unavailable: {exc}"
     if call is None:
+        if looks_like_typed_creation(text):
+            return "Specify an exact filename and a supported blank type, e.g. create a Word document called notes. No action taken."
         return None
     if (context is not None and call[0] == "create_file"
             and needs_file_type(call[1]["path"])):

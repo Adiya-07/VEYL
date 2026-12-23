@@ -18,10 +18,14 @@ from .understanding import propose, unsafe_request
 from .nlu import is_negated
 from .routing_types import NEEDS_UNDERSTANDING
 from .workflows import offer_workflow
+from .help_commands import run_help_command
 
 
 def route_request(text, *, planner, context, apps, window_session, read_command,
                   request_user=None, choose_save=None, allow_model=True):
+    help_reply = run_help_command(text)
+    if help_reply is not None:
+        return help_reply
     stats = getattr(planner, "performance", None)
     if isinstance(stats, PerformanceStats) and allow_model:
         command = " ".join(text.casefold().split()).rstrip(".!")

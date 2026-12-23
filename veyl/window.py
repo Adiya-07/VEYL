@@ -62,7 +62,7 @@ class VeylWindow:
         self.add_button(command_row, "Run", self.submit, padx=(8, 0))
         self.status = ttk.Label(panel, text="Ready")
         self.status.pack(anchor="w")
-        ttk.Label(panel, text="Try create a folder called Backup, then copy notes.txt into it.").pack(anchor="w")
+        ttk.Label(panel, text="Type help for commands and examples.").pack(anchor="w")
         results = ttk.Frame(panel)
         results.pack(fill="both", expand=True, pady=(12, 14))
         self.results = tk.Text(results, height=9, wrap="word", state="disabled", font=("Segoe UI", 10))
