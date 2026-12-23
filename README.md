@@ -107,7 +107,7 @@ recycle bin
 
 Grounded conversational commands run entirely in Python, even when Ollama is unavailable. Other supported formulations may use the local model; unsupported requests are clarified. The CLI reports elapsed time, which may include user confirmation and model loading.
 
-Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension; extensionless files require explicit wording such as `create a file called notes in backup`. The common executor still validates the target and requests confirmation.
+Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension. When a standalone command such as `create a file called notes` or `create a file called notes in backup` does not specify an extension, VEYL asks for TXT, PDF (one blank page), or an intentionally extensionless empty file. Reply with the type or cancel; the choice expires after three minutes, and a new request abandons it. Selecting a type is not approval: the common executor still checks the final path and requests fresh confirmation. Explicit extensions (such as `notes.pdf`) bypass the type choice. Workflows still show literal planned filenames in their review; specify the extension in a multi-step request.
 
 ## Conversational command understanding
 
@@ -731,6 +731,19 @@ entries by default. The original audit file is not rewritten.
 Directory listing and recursive file search refuse requests exceeding
 20,000 visited entries or 2,000 matches. They never return a truncated set
 as a complete selection. Narrow the location or pattern and retry.
+
+### Everyday command variations and conversion feedback
+
+`permission`, `permissions`, `show me permissions`, and `check permission`
+are read-only aliases in the CLI and desktop. Permission edits are not
+inferred from these aliases.
+
+If you previously created an empty extensionless file, `convert notes to a
+pdf file` can create a valid one-page blank PDF beside it after approval.
+The original file is retained. VEYL does not guess the type of a nonempty
+extensionless file; instead it explains the missing format. For unsupported
+known source/target pairs, it lists the available target formats. Nonempty
+plain-text to PDF remains unsupported.
 
 ## Access control
 

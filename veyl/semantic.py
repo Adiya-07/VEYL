@@ -3,7 +3,7 @@ import re
 
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .executor import execute_tool_call
-from .language import _ABSOLUTE, _resolve
+from .language import _ABSOLUTE, _resolve, needs_file_type
 from .nlu import is_negated, parse_intent, strict_json, valid_component
 from .resolver import resolve_unique, rename_target, AmbiguousFile, clarify
 
@@ -105,6 +105,9 @@ def _run_intent(data, read_command, policy, workspace, execute, context):
             context.remember(path)
         return str(path)
     call = prepare_intent(data, policy, workspace, context)
+    if (context is not None and call[0] == "create_file"
+            and needs_file_type(call[1]["path"])):
+        return context.offer_creation_type(call[1]["path"])
     result = execute(*call)
     return str(result.get("error", result.get("result")))
 

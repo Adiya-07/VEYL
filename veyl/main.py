@@ -106,6 +106,7 @@ def main():
             context.workflow = None
             context.workflow_rollback = None
             context.file_choice = None
+            context.creation_type = None
             context.language_dialogue = None
             print_history()
             continue
@@ -119,6 +120,7 @@ def main():
             context.workflow = None
             context.workflow_rollback = None
             context.file_choice = None
+            context.creation_type = None
             context.language_dialogue = None
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:
                 context.clear()

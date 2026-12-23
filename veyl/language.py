@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .path_policy import AccessPolicy, DEFAULT_WORKSPACE, PathDenied
 from .executor import execute_tool_call
-from .nlu import valid_component
+from .nlu import valid_component, request_body
 from .resolver import resolve_unique, rename_target, AmbiguousFile, clarify
 
 READ_ALIASES = {
@@ -19,7 +19,18 @@ READ_ALIASES = {
     "show deleted files": "recycle bin",
     "list deleted files": "recycle bin",
     "show undo history": "undo list",
+    "permission": "permissions",
+    "permissions": "permissions",
+    "my permissions": "permissions",
+    "access rules": "permissions",
+    "show permission": "permissions",
     "show permissions": "permissions",
+    "show me permission": "permissions",
+    "show me permissions": "permissions",
+    "list permission": "permissions",
+    "list permissions": "permissions",
+    "check permission": "permissions",
+    "check permissions": "permissions",
 }
 
 _TOKEN = r"""(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s"']+)"""
@@ -63,7 +74,9 @@ def _parse_create_in(match, policy, workspace):
 
 def normalize_read_command(text):
     """Exact read-only aliases; never normalize confirmation tokens or paths."""
-    normalized = " ".join(text.lower().split())
+    # Strip only recognized conversational wrappers for exact read commands.
+    # Never normalize paths, confirmation tokens or permission mutations.
+    normalized = request_body(text).casefold().rstrip(".").strip()
     if normalized in READ_ALIASES:
         return READ_ALIASES[normalized]
     # Only a two-word near-match to this read-only command is eligible.
@@ -126,5 +139,14 @@ def run_file_intent(text, execute=None, context=None):
         return f"Path blocked or unavailable: {exc}"
     if call is None:
         return None
+    if (context is not None and call[0] == "create_file"
+            and needs_file_type(call[1]["path"])):
+        return context.offer_creation_type(call[1]["path"])
     outcome = execute(*call)
     return str(outcome.get("error", outcome.get("result")))
+
+
+def needs_file_type(path):
+    """Dotfiles are literal names; ordinary extensionless names need a choice."""
+    name = Path(path).name
+    return not Path(path).suffix and not name.startswith(".")

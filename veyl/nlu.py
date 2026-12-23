@@ -128,7 +128,7 @@ _READS = {
     "recycle_bin": r"(?:(?:show(?: me)?|list|see|check|view) (?:the )?(?:recycle bin|deleted files|what i deleted)|what did i delete|where are my deleted files)",
     "undo_history": r"(?:show(?: me)?|list|view|check|see) (?:the )?undo (?:history|list)",
     "history": r"(?:show(?: me)?|list|view|check|see) (?:the |my )?(?:action )?history",
-    "permissions": r"(?:show(?: me)?|list|view|check|see) (?:the |my )?permissions",
+    "permissions": r"(?:show(?: me)?|list|view|check|see) (?:the |my )?permissions?",
 }
 _SEARCH = re.compile(
     rf"(?:find|search for|show(?: me)?|list) (?:all |every )?(?:\*?\.(?P<dot>[A-Za-z0-9]{{1,12}})|(?P<known>{_EXTENSIONS})) (?:files|documents)(?: (?:in|inside) (?P<folder>{_TOKEN}))?",
