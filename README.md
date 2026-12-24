@@ -928,3 +928,48 @@ close that app
 - PDF replacement saves a verified sibling file named `veyl-backup-...-original.pdf`. These backups are not automatically restored or deleted. Keep separate backups of important files.
 - App control is Windows-only, using four built-in application names and explicitly approved registered executables. Windows may hand off a launch to another process; VEYL will not force-kill or close an unowned process. A close request is not proof that the app closed.
 - Model-assisted routing covers selected intents; other operations use constrained language patterns. Live Qwen quality, GUI responsiveness and Windows application behavior need manual verification. Use this build as a preview, not a production-grade sandbox.
+
+## Experimental intent lab (Phase 4.4 stabilization)
+
+The intent lab is a **read-only classification experiment**, separate from VEYL's
+normal CLI/GUI and security pipeline. It compares the existing core regex parser
+with a candidate retrieval layer for nine common file/folder intents. It never
+looks up a user file, dispatches a tool, or approves an action. It does not
+classify all VEYL features, infer file arguments, or solve conversational context
+yet. Unsupported, uncertain, and restricted requests abstain; a candidate is
+not an instruction to execute. The synthetic held-out benchmark reports correct
+intent labels, wrong labels, missed/abstained requests, unwanted candidates on
+negative examples, and median/p95 classification time. It is not end-to-end
+VEYL or user accuracy and similarity scores are not calibrated probabilities.
+
+To try it on Windows, create a separate optional environment so the normal VEYL
+dependencies are untouched:
+
+```powershell
+python -m venv .venv-intent
+.\.venv-intent\Scripts\python.exe -m pip install scikit-learn
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --interactive
+```
+
+Try phrases that normally fail in VEYL; type `quit` to finish. Add `--details`
+to the benchmark to see individual cases. The lexical backend uses word and
+character TF-IDF similarity and requires no model download.
+
+The optional [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+backend uses CPU sentence embeddings. The following setup deliberately installs
+the optional dependency and downloads the model (requires internet and additional
+disk space); the lab itself only accepts a local model directory:
+
+```powershell
+.\.venv-intent\Scripts\python.exe -m pip install sentence-transformers
+.\.venv-intent\Scripts\python.exe -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu', trust_remote_code=False).save_pretrained('.veyl-models/all-MiniLM-L6-v2')"
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --backend minilm --model-dir .veyl-models/all-MiniLM-L6-v2
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --backend minilm --model-dir .veyl-models/all-MiniLM-L6-v2 --interactive
+```
+
+Compare both backends on the same held-out cases and additional real-world
+phrases before changing the live router. Provisional retrieval thresholds are
+not a release gate. No candidate is used to authorize or execute anything, even
+if the similarity score is high. The MiniLM adapter can be tested without
+weights, but actual model loading and inference require the downloaded model.
