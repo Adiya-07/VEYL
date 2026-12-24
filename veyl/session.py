@@ -37,6 +37,7 @@ class SessionContext:
         self.workflow = None
         self.workflow_rollback = None
         self.file_choice = None
+        self.creation_type = None
         self.language_dialogue = None
         self.discovery_results = None
         self.document_properties = {}
@@ -45,6 +46,64 @@ class SessionContext:
         self.undo_id = None
         self.selection = ()
         self.selection_notice = "No active file selection. Search for files first."
+
+    def offer_creation_type(self, path):
+        """Ask for a type before creating a file; the choice is never approval."""
+        target = AccessPolicy.load().check(path, write=True)
+        from .language import needs_file_type
+        if not needs_file_type(target):
+            raise PathDenied("File type choice requires an ordinary extensionless name.")
+        self.clear()
+        self.creation_type = (target, monotonic() + 180)
+        return self.creation_type_prompt(target)
+
+    @staticmethod
+    def creation_type_prompt(target):
+        return (f"What type of file should {target.name!r} be?\n"
+                "1. TXT (empty text file)\n"
+                "2. PDF (one blank page)\n"
+                "3. No extension (empty file)\n"
+                "4. DOCX (blank Word document)\n"
+                "5. XLSX (blank Excel workbook)\n"
+                "6. ZIP (empty archive)\n"
+                "Reply with the file type, a number, or cancel. "
+                "No file has been created.")
+
+    def handle_creation_type(self, text):
+        pending = self.creation_type
+        if pending is None:
+            return None
+        target, expires = pending
+        self.creation_type = None
+        if any(ord(char) < 32 for char in text):
+            return None
+        value = " ".join(text.casefold().split()).rstrip(".!?")
+        choices = {"1": ".txt", "txt": ".txt", ".txt": ".txt", "text": ".txt",
+                   "text file": ".txt", "txt file": ".txt", "a text file": ".txt",
+                   "2": ".pdf", "pdf": ".pdf", ".pdf": ".pdf", "pdf file": ".pdf",
+                   "a pdf": ".pdf", "a pdf file": ".pdf",
+                   "3": "", "no extension": "", "without extension": "", "extensionless": "",
+                   "4": ".docx", "docx": ".docx", ".docx": ".docx", "word": ".docx",
+                   "word document": ".docx", "a word document": ".docx",
+                   "5": ".xlsx", "xlsx": ".xlsx", ".xlsx": ".xlsx", "excel": ".xlsx",
+                   "spreadsheet": ".xlsx", "excel spreadsheet": ".xlsx",
+                   "6": ".zip", "zip": ".zip", ".zip": ".zip", "zip file": ".zip",
+                   "zip archive": ".zip"}
+        if value in {"cancel", "no", "stop", "never mind", "nevermind"}:
+            return "File creation cancelled. No file created."
+        if value in choices:
+            if monotonic() > expires:
+                return "File type choice expired. Repeat the creation request."
+            result = self.execute("create_file", {"path": str(target.with_suffix(choices[value]))})
+            return str(result.get("error", result.get("result")))
+        if value in {"yes", "y", "ok", "okay", "png", "jpg", "jpeg", "mp4"}:
+            if monotonic() > expires:
+                return "File type choice expired. Repeat the creation request."
+            self.creation_type = pending
+            return self.creation_type_prompt(target)
+        # A different request cancels the pending choice instead of silently
+        # applying a stale filename to it.
+        return None
 
     def offer_file_choice(self, exc, resume, policy):
         """Store a bounded, verified choice; the reply is not itself consent."""
@@ -311,6 +370,20 @@ class SessionContext:
             raise
 
     def handle(self, text, show=print):
+        from .help_commands import run_help_command
+        help_reply = run_help_command(text)
+        if help_reply is not None:
+            # A help request is a new command, not a slot answer or
+            # confirmation of any earlier mutation.
+            self.workflow = None
+            self.workflow_rollback = None
+            self.file_choice = None
+            self.creation_type = None
+            self.language_dialogue = None
+            return help_reply
+        creation_reply = self.handle_creation_type(text)
+        if creation_reply is not None:
+            return creation_reply
         from .workflows import handle_workflow
         from .workflow_recovery import handle_workflow_recovery
         if not self.workflow_running:

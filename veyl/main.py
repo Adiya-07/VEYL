@@ -33,7 +33,7 @@ BANNER = r"""
     \_/   |_____|  |_|  |_____|
 
 VEYL — Phase 4.4 (local desktop assistant) — running locally via Ollama
-Type a request in plain English, 'history' for actions, or 'quit' to exit.
+Type 'help' for commands and examples, 'history' for actions, or 'quit' to exit.
 """
 
 
@@ -106,6 +106,7 @@ def main():
             context.workflow = None
             context.workflow_rollback = None
             context.file_choice = None
+            context.creation_type = None
             context.language_dialogue = None
             print_history()
             continue
@@ -119,6 +120,7 @@ def main():
             context.workflow = None
             context.workflow_rollback = None
             context.file_choice = None
+            context.creation_type = None
             context.language_dialogue = None
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:
                 context.clear()

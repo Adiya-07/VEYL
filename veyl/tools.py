@@ -21,6 +21,7 @@ from .publication import _publish_new
 from .path_policy import (AccessPolicy, PathDenied, prepare_paths, safe_path,
                           file_identity, stat_identity, directory_witness)
 from .recovery import recoverable_delete
+from .blank_files import PACKAGE_FORMATS, create_blank_package
 
 
 # ---------------------------------------------------------------------------
@@ -85,10 +86,12 @@ def create_folder(path: str) -> str:
 
 
 def create_file(path: str) -> str:
-    """Create a new empty regular file; never overwrite or create parents."""
-    p = AccessPolicy.load().check(path, write=True)
+    """Create an empty text/extensionless file or a valid blank supported document."""
+    p = Path(prepare_paths("create_file", {"path": path}, AccessPolicy.load())["path"])
     if p.suffix.lower() == ".pdf":
         return PDF_TOOLS["pdf_create"]["fn"](str(p))
+    if p.suffix.lower() in PACKAGE_FORMATS:
+        return create_blank_package(p)
     with p.open("xb"):
         pass
     return str(p)
@@ -225,7 +228,7 @@ FILESYSTEM_TOOLS = {
     "create_file": {
         "fn": create_file,
         "tier": RiskTier.REVERSIBLE_WRITE,
-        "description": "Create a new empty file, without overwriting.",
+        "description": "Create a new empty file or valid blank PDF, DOCX, XLSX or ZIP, without overwriting.",
         "input_schema": {
             "type": "object",
             "properties": {"path": {"type": "string"}},

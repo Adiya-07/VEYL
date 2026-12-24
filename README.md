@@ -107,7 +107,26 @@ recycle bin
 
 Grounded conversational commands run entirely in Python, even when Ollama is unavailable. Other supported formulations may use the local model; unsupported requests are clarified. The CLI reports elapsed time, which may include user confirmation and model loading.
 
-Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension; extensionless files require explicit wording such as `create a file called notes in backup`. The common executor still validates the target and requests confirmation.
+Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension. When a standalone command such as `create a file called notes` or `create a file called notes in backup` does not specify an extension, VEYL asks for TXT, PDF (one blank page), DOCX (blank Word document), XLSX (blank Excel workbook), ZIP (empty archive), or an intentionally extensionless empty file. Reply with the type or cancel; the choice expires after three minutes, and a new request abandons it. Selecting a type is not approval: the common executor still checks the final path and requests fresh confirmation. Explicit extensions (such as `notes.pdf`) bypass the type choice. Workflows still show literal planned filenames in their review; specify the extension in a multi-step request.
+
+### Command help and valid blank documents
+
+Type `help` or `what can you do?` in either frontend to see topics.
+For example, `help files`, `help pdf`, `help conversion`, `help recovery`,
+`help permissions`, `help apps`, `help screen`, `help workflows`, and
+`help memory`. Conversion help lists the actual registered format pairs.
+Help never invokes the model or executes an operation. It cancels pending
+choices or plans but preserves the verified current file reference.
+
+Requests such as `create a Word document called report`, `create an Excel
+spreadsheet called budget`, `make a ZIP archive called empty`, and
+`create a text file called notes in Backup` resolve an explicit type
+and filename without AI. Conflicting extensions are refused rather than
+silently replaced. Creating DOCX, XLSX or ZIP produces a genuine,
+reopened-and-verified blank file, not a zero-byte placeholder. Known
+unsupported binary formats, such as PNG, MP4 and PPTX, refuse creation
+before approvals. Other ordinary extensions still create empty files;
+this does not imply their application format is valid.
 
 ## Conversational command understanding
 
@@ -430,6 +449,7 @@ Longer retention can reduce repeat load delays but keeps model memory occupied.
 | `VEYL_OLLAMA_CONTEXT` | `4096` | 4096–8192 tokens; larger context costs memory |
 | `VEYL_OLLAMA_THREADS` | Ollama default | 1–64, only tune after measurement |
 | `VEYL_OLLAMA_PROMPT` | `compact` | `full` for previous prompt |
+| `VEYL_OLLAMA_TIMEOUT` | `180` seconds | 15–600 seconds per HTTP inactivity period |
 
 Invalid values use defaults with a warning in performance status.
 Example PowerShell setting for a lower-residency session:
@@ -697,6 +717,13 @@ both CI jobs before accepting an update. Windows-only COM remains
 conditional. This is a version constraint set, not a hash-verified
 package lock or a pin for the external Ollama server, model, or Poppler.
 
+Model requests, explicit warm-up and benchmark model-status queries use a
+finite HTTP inactivity timeout (default 180 seconds, connection up to 5
+seconds). A stalled model fails cleanly without authorizing an operation.
+This is not a hard wall-clock limit or an instruction to stop Ollama's
+server-side computation. Explicit local commands continue working if the
+model is unavailable.
+
 ### Desktop responsiveness and bounded reads
 
 The main VEYL command box runs one request at a time on a worker thread.
@@ -723,6 +750,19 @@ entries by default. The original audit file is not rewritten.
 Directory listing and recursive file search refuse requests exceeding
 20,000 visited entries or 2,000 matches. They never return a truncated set
 as a complete selection. Narrow the location or pattern and retry.
+
+### Everyday command variations and conversion feedback
+
+`permission`, `permissions`, `show me permissions`, and `check permission`
+are read-only aliases in the CLI and desktop. Permission edits are not
+inferred from these aliases.
+
+If you previously created an empty extensionless file, `convert notes to a
+pdf file` can create a valid one-page blank PDF beside it after approval.
+The original file is retained. VEYL does not guess the type of a nonempty
+extensionless file; instead it explains the missing format. For unsupported
+known source/target pairs, it lists the available target formats. Nonempty
+plain-text to PDF remains unsupported.
 
 ## Access control
 
@@ -888,3 +928,48 @@ close that app
 - PDF replacement saves a verified sibling file named `veyl-backup-...-original.pdf`. These backups are not automatically restored or deleted. Keep separate backups of important files.
 - App control is Windows-only, using four built-in application names and explicitly approved registered executables. Windows may hand off a launch to another process; VEYL will not force-kill or close an unowned process. A close request is not proof that the app closed.
 - Model-assisted routing covers selected intents; other operations use constrained language patterns. Live Qwen quality, GUI responsiveness and Windows application behavior need manual verification. Use this build as a preview, not a production-grade sandbox.
+
+## Experimental intent lab (Phase 4.4 stabilization)
+
+The intent lab is a **read-only classification experiment**, separate from VEYL's
+normal CLI/GUI and security pipeline. It compares the existing core regex parser
+with a candidate retrieval layer for nine common file/folder intents. It never
+looks up a user file, dispatches a tool, or approves an action. It does not
+classify all VEYL features, infer file arguments, or solve conversational context
+yet. Unsupported, uncertain, and restricted requests abstain; a candidate is
+not an instruction to execute. The synthetic held-out benchmark reports correct
+intent labels, wrong labels, missed/abstained requests, unwanted candidates on
+negative examples, and median/p95 classification time. It is not end-to-end
+VEYL or user accuracy and similarity scores are not calibrated probabilities.
+
+To try it on Windows, create a separate optional environment so the normal VEYL
+dependencies are untouched:
+
+```powershell
+python -m venv .venv-intent
+.\.venv-intent\Scripts\python.exe -m pip install scikit-learn
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --interactive
+```
+
+Try phrases that normally fail in VEYL; type `quit` to finish. Add `--details`
+to the benchmark to see individual cases. The lexical backend uses word and
+character TF-IDF similarity and requires no model download.
+
+The optional [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+backend uses CPU sentence embeddings. The following setup deliberately installs
+the optional dependency and downloads the model (requires internet and additional
+disk space); the lab itself only accepts a local model directory:
+
+```powershell
+.\.venv-intent\Scripts\python.exe -m pip install sentence-transformers
+.\.venv-intent\Scripts\python.exe -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu', trust_remote_code=False).save_pretrained('.veyl-models/all-MiniLM-L6-v2')"
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --backend minilm --model-dir .veyl-models/all-MiniLM-L6-v2
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --backend minilm --model-dir .veyl-models/all-MiniLM-L6-v2 --interactive
+```
+
+Compare both backends on the same held-out cases and additional real-world
+phrases before changing the live router. Provisional retrieval thresholds are
+not a release gate. No candidate is used to authorize or execute anything, even
+if the similarity score is high. The MiniLM adapter can be tested without
+weights, but actual model loading and inference require the downloaded model.

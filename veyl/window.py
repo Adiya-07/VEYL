@@ -62,7 +62,7 @@ class VeylWindow:
         self.add_button(command_row, "Run", self.submit, padx=(8, 0))
         self.status = ttk.Label(panel, text="Ready")
         self.status.pack(anchor="w")
-        ttk.Label(panel, text="Try create a folder called Backup, then copy notes.txt into it.").pack(anchor="w")
+        ttk.Label(panel, text="Type help for commands and examples.").pack(anchor="w")
         results = ttk.Frame(panel)
         results.pack(fill="both", expand=True, pady=(12, 14))
         self.results = tk.Text(results, height=9, wrap="word", state="disabled", font=("Segoe UI", 10))
@@ -103,14 +103,14 @@ class VeylWindow:
         self.root.destroy()
 
     def convert(self):
-        from .conversion import convert_file, supported_targets
+        from .conversion import convert_file, supported_targets, conversion_help
         options = {"parent": self.root}
         source = filedialog.askopenfilename(initialdir=DEFAULT_WORKSPACE, **options)
         if not source:
             return
         targets = supported_targets(source)
         if not targets:
-            messagebox.showerror("Unsupported format", "No conversion adapter for this file.", **options)
+            messagebox.showerror("Unsupported format", conversion_help(source), **options)
             return
         target = filedialog.asksaveasfilename(initialdir=Path(source).parent,
                     initialfile=Path(source).stem + "." + targets[0],
@@ -215,6 +215,7 @@ class VeylWindow:
         self.context.workflow = None
         self.context.workflow_rollback = None
         self.context.file_choice = None
+        self.context.creation_type = None
         self.context.language_dialogue = None
         if command == "history":
             return history_text()

@@ -4,6 +4,8 @@ Planning only reads metadata. Execution is sequential; every step keeps its
 normal permission checks and confirmation. Verified changes can be reviewed for rollback; failed steps never auto-reverse.
 """
 from dataclasses import dataclass
+from .blank_files import check_creation_format, describe_creation
+from .language import typed_creation, looks_like_typed_creation
 from pathlib import Path
 import re
 from time import monotonic
@@ -102,7 +104,7 @@ class Step:
         if self.action == "create_folder":
             return f"Create folder {self.output}"
         if self.action == "create_file":
-            return f"Create empty file {self.output}"
+            return f"Create {describe_creation(self.output)} {self.output}"
         if self.action == "pdf_create":
             return f"Create blank PDF {self.output} ({args['pages']} page(s))"
         if self.action == "list_directory":
@@ -201,6 +203,8 @@ class Compiler:
         return self.expect(path, "missing", True)
 
     def emit(self, action, args, output=None, output_kind="", consume=None):
+        if action == "create_file":
+            check_creation_format(args["path"])
         if action != "locate":
             validate_arguments(action, args, TOOL_REGISTRY[action]["input_schema"])
         self.steps.append(Step(action, tuple(args.items()), tuple(self.checks.items()),
@@ -236,6 +240,19 @@ class Compiler:
             target = self.new(self.path(name, True))
             self.emit("pdf_create", {"path": str(target), "pages": int(m["pages"] or 1)}, target, "file")
             return
+        typed = typed_creation(clause)
+        if typed is not None:
+            name, folder = typed
+            if folder:
+                if not valid_component(name):
+                    raise PathDenied("Use a simple filename with a specified folder.")
+                target = self.new(self.policy.check(self.folder(folder, True) / name, write=True))
+            else:
+                target = self.new(self.path(name, True))
+            self.emit("create_file", {"path": str(target)}, target, "file")
+            return
+        if looks_like_typed_creation(clause):
+            raise PathDenied("Specify an exact filename for the requested file type.")
         m = PDF_EXPORT.fullmatch(text)
         pdf = parse_pdf_intent(m["operation"] if m else text)
         if pdf:

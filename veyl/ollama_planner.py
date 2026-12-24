@@ -51,22 +51,33 @@ plain-language summary of what happened.
 """
 
 
-def _chat(**kwargs):
-    """Import the optional model client only when a request actually needs it."""
+def _call_ollama(method, *, timeout_seconds=180, **kwargs):
+    """Lazy client with finite connect/read/write/pool inactivity timeouts."""
     try:
         import ollama
+        import httpx
     except ImportError as exc:
         raise RuntimeError("Ollama client unavailable. Install requirements or use an explicit local command.") from exc
-    return ollama.chat(**kwargs)
+    try:
+        timeout = httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds))
+        with ollama.Client(timeout=timeout) as client:
+            return getattr(client, method)(**kwargs)
+    except httpx.TimeoutException as exc:
+        raise TimeoutError(f"Ollama did not respond within the configured timeout ({timeout_seconds}s). "
+                           "Check the Ollama server or try an explicit local command.") from exc
+
+
+def _chat(**kwargs):
+    return _call_ollama("chat", **kwargs)
 
 
 def _generate(**kwargs):
-    """Load the model on explicit request, never on application startup."""
-    try:
-        import ollama
-    except ImportError as exc:
-        raise RuntimeError("Ollama client unavailable. Install requirements.") from exc
-    return ollama.generate(**kwargs)
+    return _call_ollama("generate", **kwargs)
+
+
+def model_status(*, timeout_seconds=180):
+    """Bound the explicit benchmark's model-residency query as well."""
+    return _call_ollama("ps", timeout_seconds=timeout_seconds)
 
 
 class OllamaPlanner:
@@ -86,7 +97,7 @@ class OllamaPlanner:
     def _measure(self, call, *, warmup=False, **kwargs):
         start = perf_counter()
         try:
-            response = call(**kwargs)
+            response = call(timeout_seconds=self.settings.timeout_seconds, **kwargs)
         except Exception:
             self.performance.model_result(perf_counter() - start, warmup=warmup, error=True)
             raise
