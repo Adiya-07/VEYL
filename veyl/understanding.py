@@ -522,7 +522,7 @@ class Dialogue:
         if self.plan.missing:
             return SLOT_QUESTIONS[self.plan.missing[0]] + "\nReply with just the requested value, or cancel."
         return ("I understood this as one action:\n" + self.plan.command()
-                + "\nReply 'accept plan' to continue, or cancel. Normal action confirmation still applies.")
+                + "\nReply 'accept plan' to continue, or cancel. Routine file operations may run immediately after acceptance.")
 
     def handle(self, text):
         value = text.strip()

@@ -343,7 +343,7 @@ class Workflow:
     def preview(self):
         lines = ["Review this workflow. No changes have been made."]
         lines += [f"{i}. {step.describe()}" for i, step in enumerate(self.steps, 1)]
-        return "\n".join(lines + ["Type 'accept workflow' to start, or 'cancel'. Each write still requires confirmation.",
+        return "\n".join(lines + ["Type 'accept workflow' to start, or 'cancel'. Routine file steps may run immediately after acceptance.",
                                   "VEYL stops at the first failure or cancellation. Writes are journaled locally for reviewed rollback; nothing is automatically undone."])
 
     def run(self, context):

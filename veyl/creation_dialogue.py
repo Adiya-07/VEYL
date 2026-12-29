@@ -94,6 +94,10 @@ def start_document(text, context):
     body = request_body(text)
     if is_negated(text) or RESERVED.search(re.sub(r"^(?:let['’]s )?(?:create|make) ", "", outside_quotes(body), flags=re.I)):
         return None
+    # A purpose is not necessarily the intended name. Ask for both details.
+    if re.fullmatch(r"(?:make|create|get|give) me an? [\w-]+ (?:file|document)", body, re.I) and not START.fullmatch(body):
+        context.clear()
+        return DocumentDraft(None, None, monotonic() + 180).advance(context)
     match = START.fullmatch(body)
     if not match:
         return None

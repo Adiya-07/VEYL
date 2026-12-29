@@ -12,6 +12,7 @@ Operations use the permission/confirmation layer; raw shell execution is not sup
 import sys
 from time import perf_counter, monotonic
 from .apps import AppController
+from .permissions import interactive_files, routine_files_enabled
 from .window_session import WindowSession
 from .ollama_planner import OllamaPlanner
 from .executor import execute_tool_call, print_history
@@ -43,8 +44,12 @@ def choose_pdf_save(source):
     return {"": "copy", "r": "replace"}.get(choice)
 
 
+@interactive_files
 def main():
     print(BANNER)
+    if routine_files_enabled():
+        print("Routine file changes run immediately in allowed folders. Edits save copies. "
+              "Deletion and permission changes still require confirmation.")
     cleanup_expired(show=print)
     last_cleanup = monotonic()
     try:
@@ -83,7 +88,7 @@ def main():
         from .router import route_request
         return route_request(text, planner=planner, context=context, apps=apps,
                              window_session=window_session, read_command=read_command,
-                             choose_save=choose_pdf_save)
+                             choose_save=None if routine_files_enabled() else choose_pdf_save)
 
     while True:
         try:

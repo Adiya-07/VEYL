@@ -23,7 +23,7 @@ TOPICS = {
         "  rotate page 2 of demo.pdf by 90 degrees",
         "  remove page 3 from demo.pdf",
         "  extract pages 1 to 2 from demo.pdf save as extract.pdf",
-        "Edits save a separate copy by default and require approval.",
+        "Edits save a separate copy by default. Replacing originals requires approval.",
     ),
     "recovery": (
         "Recovery and history:",
@@ -126,7 +126,7 @@ def run_help_command(text):
                 "  help screen      — OCR and accessibility inspection",
                 "  help workflows   — reviewed multi-step requests",
                 "  help memory      — optional file memory",
-                "Use cancel to abandon a pending request. All writes retain their normal approvals.")
+                "Use cancel to abandon a pending request. Routine file changes run immediately by default. Deletion and access changes require confirmation.")
     if command in {"help", "commands", "show commands", "list commands",
                    "what can you do", "what commands do you support"}:
         return "\n".join(overview)

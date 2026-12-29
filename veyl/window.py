@@ -14,7 +14,7 @@ from .page_editor_window import PageEditorWindow
 from .path_policy import DEFAULT_WORKSPACE
 from .pdf_compression import compress_pdf, format_size
 from .pdf_merge import inspect_input
-from .permissions import ConfirmationRequest, RiskTier
+from .permissions import ConfirmationRequest, RiskTier, interactive_files, routine_files_enabled
 from .permission_commands import handle_permission, parse_permission
 from .recovery import handle_recovery
 from .undo import handle_undo
@@ -102,6 +102,7 @@ class VeylWindow:
             return
         self.root.destroy()
 
+    @interactive_files
     def convert(self):
         from .conversion import convert_file, supported_targets, conversion_help
         options = {"parent": self.root}
@@ -125,6 +126,7 @@ class VeylWindow:
         except Exception as exc:
             messagebox.showerror("Conversion refused", str(exc), **options)
 
+    @interactive_files
     def compress(self):
         options = {"parent": self.root, "filetypes": [("PDF documents", "*.pdf")]}
         source = filedialog.askopenfilename(initialdir=DEFAULT_WORKSPACE, **options)
@@ -139,6 +141,8 @@ class VeylWindow:
                 return
 
             def confirm_sizes(before, after):
+                if routine_files_enabled():
+                    return True
                 saving = 100 * (before - after) / before
                 return messagebox.askyesno("Save compressed copy?",
                                            f"Original  {format_size(before)}\n"
@@ -282,7 +286,7 @@ class VeylWindow:
         self.append_result(f"You: {text}\n")
         self.set_busy(True)
         try:
-            self.job.start(lambda: self.run(text))
+            self.job.start(interactive_files(lambda: self.run(text)))
         except Exception as exc:
             self.append_result(f"Could not start command: {exc}\n\n")
             self.set_busy(False)

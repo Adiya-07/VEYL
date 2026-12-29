@@ -373,6 +373,11 @@ class SessionContext:
 
     def handle(self, text, show=print):
         from .help_commands import run_help_command
+        from .permission_commands import access_question
+        access = access_question(text)
+        if access is not None:
+            self.clear()
+            return access
         help_reply = run_help_command(text)
         if help_reply is not None:
             # A help request is a new command, not a slot answer or

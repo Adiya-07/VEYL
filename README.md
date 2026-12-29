@@ -1,5 +1,17 @@
 # VEYL — Local AI Desktop Assistant
 
+**File changes in the terminal and desktop app run immediately inside permitted folders.**
+This includes creating, copying, moving, renaming, converting, archiving and exporting edits.
+Edits default to separate copies. Existing targets remain protected. Deletion, replacing
+originals, access changes and sensitive reads still require approval. Model proposals
+and workflows still require review. To restore routine prompts before starting VEYL,
+run `$env:VEYL_CONFIRM_FILES = "1"` in PowerShell. Embedded library calls retain
+explicit approval by default. Older examples showing a routine confirmation describe
+this opt-in mode.
+
+Ask `Can you access my Downloads?` to check the configured rules for the standard
+home folder without changing them. This does not verify OS permissions or redirected folders.
+
 Phase 4.4 | Native Windows accessibility control inspection — development candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
@@ -33,7 +45,7 @@ The model proposes an intent, not arbitrary executable code. Python validates th
 - Search and list accessible files and directories.
 - Create empty files and folders; rename, move and copy files.
 - Recoverable file deletion with configurable retention.
-- Persistent access rules, protected paths and explicit write confirmations.
+- Persistent access rules, protected paths and risk-based confirmations.
 - Deterministic fast path for simple requests and structured local AI inference for informal language.
 - One verified file reference or a bounded selection of up to 100 search results in session memory.
 - File location queries and undo of supported file operations.
@@ -134,9 +146,9 @@ Common conversational commands use a deterministic local parser before the gener
 
 | Request | Behavior |
 | --- | --- |
-| `yo change demo.txt name to study.txt pls` | Rename the exact file (with confirmation). |
-| `could you put that file into backup real quick` | Move the verified current file (with confirmation). |
-| `bro make a copy of demo.txt in backup` | Copy the exact file (with confirmation). |
+| `yo change demo.txt name to study.txt pls` | Rename the exact file inside approved folders. |
+| `could you put that file into backup real quick` | Move the verified current file inside approved folders. |
+| `bro make a copy of demo.txt in backup` | Copy the exact file inside approved folders. |
 | `get rid of demo.txt` | Move the file to recovery only after the destructive confirmation. |
 | `show me all PDFs` | Search the approved workspace for PDF files, ignoring extension case. |
 | `where is "my notes.txt"?` | Find an exact filename and remember it only if there is one verified match. |
@@ -703,7 +715,7 @@ Use a disposable, unencrypted PDF in the approved workspace:
 - `remove page 3 from report.pdf`
 - `extract pages 1 to 4 from report.pdf save as extract.pdf`
 
-Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits require approval and save a new copy by default. Explicit PDF replacement requires separate destructive confirmation and a verified sibling backup. Successful exports and verified replacements become the active file reference (`it`). A source that changes while choosing how to save or during confirmation is refused.
+Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits save a new copy by default. Explicit PDF replacement requires separate destructive confirmation and a verified sibling backup. Successful exports and verified replacements become the active file reference (`it`). A source that changes while choosing how to save or during confirmation is refused.
 
 The first pypdf engine limits files to 100 MiB and 10000 pages, not resource isolation. Encrypted PDFs and PDFs with AcroForm or Perms entries are refused for editing. Page-level exports may lose document-level metadata, bookmarks, attachments and signatures. Validation checks page count, dimensions and rotation, not rendering fidelity. No general editing undo journal or arbitrary PDF-language inference. Use trusted disposable PDFs.
 

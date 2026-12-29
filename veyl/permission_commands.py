@@ -82,3 +82,27 @@ def handle_permission(text, ask=input, show=print):
     except (PathDenied, OSError, EOFError, KeyboardInterrupt) as exc:
         show(f"Permission change refused: {exc}")
     return True
+
+
+def access_question(text):
+    """Explain configured access without reading folder contents or changing rules."""
+    from pathlib import Path
+    match = re.fullmatch(
+        r"(?:(?:hey|bro|yo)[, ]+)*(?:can you|are you able to|why can['’]?t you|"
+        r"why cannot you|do you have permission to) (?:access|read|write to|edit|see|open)"
+        r" (?:my |the )?(downloads|documents|desktop|pictures)(?: folder)?[?.!]*",
+        text.strip(), re.I)
+    if not match:
+        return None
+    path = Path.home() / match[1].capitalize()
+    try:
+        policy = AccessPolicy.load()
+        policy.check(path)
+        try:
+            policy.check(path, write=True)
+        except PathDenied:
+            return f"VEYL has read-only access to {path}. No permission changed."
+        return f"VEYL rules allow reading and writing in {path}. No permission changed."
+    except (PathDenied, OSError) as exc:
+        return (f"VEYL cannot access {path}: {exc} No permission changed. "
+                f"To request access in the terminal, say 'You can access my {path.name}'.")
