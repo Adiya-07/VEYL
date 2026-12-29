@@ -74,6 +74,15 @@ class DocumentDraft:
             return "The file request expired. No file created."
         if is_negated(text) or text.lower().strip(" .!?") in {"no", "never mind", "nevermind"}:
             return "File creation cancelled."
+        body = request_body(text)
+        both = re.fullmatch(rf"(?:actually[, ]+)?(?:make it |go with )?(?:an? )?({TYPES})(?:,? (?:and )?(?:called|named|call it|name it)) (.+)", body, re.I)
+        if both:
+            name = clean_name(both[2])
+            if name is None:
+                context.language_dialogue = self
+                return self.prompt()
+            self.extension, self.name = KINDS[both[1].lower()], name
+            return self.advance(context)
         kind = KINDS.get(type_reply(text))
         if kind:
             self.extension = kind
@@ -95,7 +104,7 @@ def start_document(text, context):
     if is_negated(text) or RESERVED.search(re.sub(r"^(?:let['’]s )?(?:create|make) ", "", outside_quotes(body), flags=re.I)):
         return None
     # A purpose is not necessarily the intended name. Ask for both details.
-    if re.fullmatch(r"(?:make|create|get|give) me an? [\w-]+ (?:file|document)", body, re.I) and not START.fullmatch(body):
+    if re.fullmatch(r"(?:(?:make|create|get|give) me|i (?:need|want|could use|would like)|i['’]d like) an? (?:[\w-]+ ){1,6}(?:file|document)", body, re.I) and not START.fullmatch(body):
         context.clear()
         return DocumentDraft(None, None, monotonic() + 180).advance(context)
     match = START.fullmatch(body)

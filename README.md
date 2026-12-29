@@ -985,3 +985,45 @@ phrases before changing the live router. Provisional retrieval thresholds are
 not a release gate. No candidate is used to authorize or execute anything, even
 if the similarity score is high. The MiniLM adapter can be tested without
 weights, but actual model loading and inference require the downloaded model.
+
+## Conversation and optional live semantic suggestions
+
+The CLI and desktop router handle incomplete rename, copy, move and convert
+requests locally. Try "yo i need an assignment file", "Word and call it Lab",
+"rename it", "call it Draft", "actually call it Final", then "accept plan".
+A missing file reference requires a name. Cancel with "never mind". Changes
+apply only to pending requests. Completed operations are never silently redone.
+
+For optional CPU MiniLM suggestions use the same Python as VEYL, from the repo root:
+
+```powershell
+python -m pip install -r requirements-semantic.txt
+python -m veyl.minilm_cpu --download
+python -m veyl.main
+```
+
+The explicit download fetches a quantized Xenova/all-MiniLM-L6-v2 encoder and
+tokenizer from Hugging Face. Only use trusted model files. Inference stays
+local. Type `semantic status` to load and check the encoder. In auto mode the
+router looks under .veyl-models/all-MiniLM-L6-v2 or VEYL_MINILM_DIR. It also
+accepts an existing SentenceTransformers directory with that package installed.
+Set VEYL_SEMANTIC to off to disable, or lexical for optional scikit-learn retrieval.
+Missing dependencies or an unavailable encoder leave the existing routes usable.
+Restart after installation. The older intent lab remains a separate benchmark.
+
+Explicit commands run first. For unrecognized requests the optional encoder can
+suggest a reviewed rename, copy, move, locate, blank file, folder or directory
+listing. It cannot approve writes, deletions or access changes. Low confidence
+falls back to existing clarification or Ollama. Review the displayed arguments.
+Similarity can be wrong and the engine can miss parts of a request.
+
+Compare installed Ollama models without executing any file tasks:
+
+```powershell
+python -m veyl.benchmark --models qwen2.5:3b qwen3:4b
+```
+
+This uses eight synthetic requests per model and reports exact intent and
+argument matches, errors, first-request timings and repeat cache hits. It
+doesn't pull models or switch the configured default. First calls may include
+model loading. Compare successful plans and errors alongside latency.

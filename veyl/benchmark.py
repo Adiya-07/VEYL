@@ -127,12 +127,12 @@ def model_residency(model, list_running):
         return {"status": "unavailable", "error": type(exc).__name__}
 
 
-def live_benchmark():
+def live_benchmark(model=None):
     """Explicitly send only synthetic phrases and validate model proposals."""
     from .ollama_planner import OllamaPlanner, model_status
     from .understanding import decode
 
-    planner = OllamaPlanner()
+    planner = OllamaPlanner(model=model)
     cases = (
         ("report needs a new name final", "rename", {"source": "report", "name": "final"}),
         ("I would prefer a smaller version of vacation.mp4", "compress", {"source": "vacation.mp4"}),
@@ -154,7 +154,7 @@ def live_benchmark():
             plan = decode(raw, text)
             raw_slots = json.loads(raw).get("slots", {})
             row["expected_plan"] = (plan is not None and plan.intent == expected_intent
-                                    and all(raw_slots.get(key) == value for key, value in expected_slots.items()))
+                                    and {k: v for k, v in raw_slots.items() if v} == expected_slots)
             # A second call may use a grounded exact-interpretation cache hit.
             before = planner.performance.cache_hits
             start = perf_counter()
@@ -165,9 +165,12 @@ def live_benchmark():
             row["error"] = type(exc).__name__
             row["expected_plan"] = False
         results.append(row)
+    timings = [row["first_ms"] for row in results if "first_ms" in row]
     residency = model_residency(planner.model,
                                 lambda: model_status(timeout_seconds=planner.settings.timeout_seconds))
-    return {"model": planner.model, "expected_plans": sum(row["expected_plan"] for row in results),
+    return {"median_first_ms": median(timings) if timings else None,
+            "errors": sum("error" in row for row in results),
+            "model": planner.model, "expected_plans": sum(row["expected_plan"] for row in results),
             "total_cases": len(results), "model_residency": residency,
             "prompt_profile": "compact" if planner.settings.compact_prompt else "full",
             "prompt_characters": len(model_prompt(planner.settings.compact_prompt)), "cases": results,
@@ -182,7 +185,13 @@ def main(argv=None):
     parser.add_argument("--files", type=int, default=600)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--live", action="store_true", help="Also call the local model on synthetic test prompts.")
+    parser.add_argument("--models", nargs="+", help="Compare installed Ollama models on identical synthetic requests without executing them.")
     args = parser.parse_args(argv)
+    if args.models:
+        if any(not name.strip() or len(name) > 128 for name in args.models):
+            parser.error("Provide installed model names.")
+        print(json.dumps([live_benchmark(name) for name in dict.fromkeys(args.models)], indent=2))
+        return
     if not 20 <= args.files <= 4000 or not 1 <= args.rounds <= 10:
         parser.error("Use 20–4000 files and 1–10 rounds.")
     data = {"local": local_benchmark(args.files, args.rounds)}

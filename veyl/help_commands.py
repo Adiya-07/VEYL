@@ -117,6 +117,7 @@ def run_help_command(text):
     command = request_body(text).casefold().rstrip(".").strip()
     tabs = ("files", "pdf", "conversion", "recovery", "permissions", "apps", "screen", "workflows", "memory")
     overview = ("VEYL command help — choose a topic:",
+                "  semantic status  — check optional local intent suggestions",
                 "  help files       — create, find, copy, move, rename and delete",
                 "  help pdf         — create, count, rotate and extract pages",
                 "  help conversion  — exact supported format pairs",

@@ -74,6 +74,11 @@ class MiniLMBackend:
     def __init__(self, phrases, model_dir):
         if model_dir is None or not Path(model_dir).is_dir():
             raise ValueError("Provide the path to a downloaded MiniLM model directory with --model-dir.")
+        if (Path(model_dir) / "onnx/model_quantized.onnx").is_file():
+            from .minilm_cpu import QuantizedEncoder
+            self.encoder = QuantizedEncoder(model_dir)
+            self.matrix = self.encoder.encode(phrases)
+            return
         from sentence_transformers import SentenceTransformer
         self.model = SentenceTransformer(str(Path(model_dir).resolve()), device="cpu",
                                          local_files_only=True, trust_remote_code=False)
@@ -81,6 +86,8 @@ class MiniLMBackend:
                                         convert_to_numpy=True, show_progress_bar=False)
 
     def similarities(self, phrase):
+        if hasattr(self, "encoder"):
+            return (self.matrix @ self.encoder.encode([phrase])[0]).tolist()
         vector = self.model.encode([phrase], normalize_embeddings=True,
                                    convert_to_numpy=True, show_progress_bar=False)[0]
         return (self.matrix @ vector).tolist()

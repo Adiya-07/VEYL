@@ -489,7 +489,7 @@ def _followup_value(key, text):
     value = text.strip()
     patterns = {
         "name": r"(?:call it|name it|use) (.+)",
-        "folder": r"(?:to|into|in|use) (.+)",
+        "folder": r"(?:to|into|in|inside|use|put it in|put it into|save it in) (.+)",
         "source": r"(?:use|the file called) (.+)",
         "format": r"(?:as|to|in|use) (.+?)(?: format)?",
         "page": r"(?:page) (.+)",
@@ -531,6 +531,31 @@ class Dialogue:
             return "Request cancelled.", True
         if monotonic() > self.expires:
             return "Request expired. Please repeat it.", True
+        correction = re.fullmatch(
+            r"(?:actually[, ]+|wait[, ]+|sorry[, ]+)(?:(?:change )?(?:the )?"
+            r"(source|folder|destination|format|name|output|page)(?: to| is)? |"
+            r"(?:call it|name it|make it|put it in|use|to|into|in) )(.+)", value, re.I)
+        if correction:
+            op = OPERATIONS[self.plan.intent]
+            key = (correction[1] or "").lower()
+            if key == "destination":
+                key = "folder" if "folder" in op.required else "name"
+            if not key:
+                key = next((k for k in ("folder", "name", "format") if k in op.required), "")
+            try:
+                if key not in op.required or key in {"selection", "app", "window"}:
+                    raise ValueError("Specify which detail to change.")
+                updated = _followup_value(key, correction[2])
+                _literal_slot(key, updated)
+                values = self.plan.values
+                values[key] = updated
+                revised = Interpretation(self.plan.intent, tuple(values.items()))
+                if not revised.missing:
+                    revised.command()
+                self.plan = revised
+                return self.prompt(), False
+            except ValueError as exc:
+                return str(exc) + "\n" + self.prompt(), False
         if self.plan.missing:
             if _NEW_COMMAND.match(value) or normalized in {"history", "permissions", "exit", "quit", "accept plan", "yes", "y"}:
                 return None, True

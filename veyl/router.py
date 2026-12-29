@@ -81,13 +81,19 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
         if looks_like_screen_request(text):
             return ("Screen requests must be direct and supported. No action taken. "
                     "Try read screen, find Save as on screen, or read window Notepad.")
+        if allow_model and text.strip().casefold() == "semantic status":
+            from .conversation import semantic_status
+            return semantic_status()
         workflow = offer_workflow(text, context, planner.understand if allow_model else None)
         if workflow is not None:
             return workflow
         if allow_model:
             from .creation_dialogue import start_document
             try:
-                reply = start_document(text, context)
+                from .conversation import partial_request
+                reply = partial_request(text, context, lambda command: route(command, False))
+                if reply is None:
+                    reply = start_document(text, context)
             except (ValueError, OSError, RuntimeError) as exc:
                 return f"File request refused: {exc}"
             if reply is not None:
@@ -112,6 +118,10 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
                 return result
         if not allow_model:
             return "The requested operation isn't available. No action taken."
+        from .conversation import semantic_request
+        suggestion = semantic_request(text, context, lambda command: route(command, False))
+        if suggestion is not None:
+            return suggestion
         return propose(text, planner.understand, context, lambda command: route(command, False))
     finally:
         context.resume_route = previous
