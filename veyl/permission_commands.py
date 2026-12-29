@@ -27,6 +27,36 @@ def handle_permission(text, ask=input, show=print):
     """Return True if handled; never send permission edits to Ollama."""
     listing = text.strip().lower() in {"permissions", "show permissions", "list permissions"}
     request = parse_permission(text)
+    # Only literal user input in the terminal may initiate an access change.
+    if not listing and request is None:
+        from .nlu import request_body, is_negated
+        body = request_body(text)
+        match = re.fullmatch(
+            r"(?:i want (?:you )?to |you (?:can|may) |let veyl )?"
+            r"(?:access|read only|only read|read and write|have access to) "
+            r"(?P<folder>(?:my )?(?:downloads|documents|desktop|pictures))", body, re.I)
+        if match and not is_negated(text) and not text.rstrip().endswith("?"):
+            from pathlib import Path
+            path = Path.home() / match["folder"].split()[-1].capitalize()
+            if not path.is_dir():
+                show("I could not verify that folder. Please give its full path.")
+                return True
+            mode = "read_only" if re.search(r"\b(?:only read|read only)\b", body, re.I) else None
+            if "read and write" in body.lower():
+                mode = "read_write"
+            if mode is None:
+                try:
+                    answer = ask(f"Access to {path}: read only, read and write, or cancel? ")
+                except (KeyboardInterrupt, EOFError):
+                    return True
+                mode = {"read only": "read_only", "read-only": "read_only",
+                        "only for reading": "read_only", "just reading": "read_only",
+                        "yeah, but only for reading": "read_only",
+                        "read and write": "read_write"}.get(answer.strip().lower().rstrip(".!"))
+                if not mode:
+                    show("Permission unchanged.")
+                    return True
+            request = mode, str(path)
     if not listing and request is None:
         return False
     try:

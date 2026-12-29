@@ -13,6 +13,12 @@ from .nlu import valid_component, request_body, is_negated, is_request_question
 from .resolver import resolve_unique, rename_target, AmbiguousFile, clarify
 
 READ_ALIASES = {
+    "what can you access": "permissions",
+    "what folders can you access": "permissions",
+    "which folders can you access": "permissions",
+    "what permissions do you have": "permissions",
+    "where can you read and write": "permissions",
+    "show me your access rules": "permissions",
     "recyle bin": "recycle bin",
     "recy cycle bin": "recycle bin",
     "show recycle bin": "recycle bin",

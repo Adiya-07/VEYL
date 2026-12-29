@@ -91,6 +91,8 @@ class SessionContext:
                    "zip archive": ".zip"}
         if value in {"cancel", "no", "stop", "never mind", "nevermind"}:
             return "File creation cancelled. No file created."
+        from .creation_dialogue import type_reply
+        value = value if value in choices else type_reply(value)
         if value in choices:
             if monotonic() > expires:
                 return "File type choice expired. Repeat the creation request."
@@ -409,6 +411,12 @@ class SessionContext:
             return selection
         if self.language_dialogue is not None:
             dialogue = self.language_dialogue
+            from .creation_dialogue import DocumentDraft
+            if isinstance(dialogue, DocumentDraft):
+                try:
+                    return dialogue.reply(text, self)
+                except (ValueError, OSError, RuntimeError) as exc:
+                    return f"File request refused: {exc}"
             accepted = not dialogue.plan.missing and text.strip().casefold() == "accept plan"
             reply, done = dialogue.handle(text)
             if done:

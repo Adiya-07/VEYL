@@ -84,6 +84,14 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
         workflow = offer_workflow(text, context, planner.understand if allow_model else None)
         if workflow is not None:
             return workflow
+        if allow_model:
+            from .creation_dialogue import start_document
+            try:
+                reply = start_document(text, context)
+            except (ValueError, OSError, RuntimeError) as exc:
+                return f"File request refused: {exc}"
+            if reply is not None:
+                return reply
         for action in (
             lambda: run_app_command(text, apps, request_user=request_user, window_session=window_session),
             lambda: run_discovery_command(text, context, defer_unmatched=allow_model),
