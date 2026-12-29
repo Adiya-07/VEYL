@@ -102,6 +102,14 @@ def semantic_request(text, context, dispatch):
     # Only reuse one explicit reference or unambiguous literal. Never infer a
     # filename from the embeddings, or silently invent a destination.
     slots = {}
+    if intent == "create_file":
+        from .creation_dialogue import clean_name
+        # Reuse an explicit title only. Review remains mandatory for inferred actions.
+        labels = list(re.finditer(r"\b(?:called|named|titled) ", outside_quotes(text), re.I))
+        if len(labels) == 1:
+            name = clean_name(text[labels[0].end():].strip())
+            if name:
+                slots["name"] = name
     if intent in {"copy", "move", "rename", "locate"}:
         refs = REFERENT.findall(outside_quotes(text))
         files = FILE.findall(outside_quotes(text))

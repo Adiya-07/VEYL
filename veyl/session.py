@@ -75,37 +75,13 @@ class SessionContext:
             return None
         target, expires = pending
         self.creation_type = None
-        if any(ord(char) < 32 for char in text):
-            return None
-        value = " ".join(text.casefold().split()).rstrip(".!?")
-        choices = {"1": ".txt", "txt": ".txt", ".txt": ".txt", "text": ".txt",
-                   "text file": ".txt", "txt file": ".txt", "a text file": ".txt",
-                   "2": ".pdf", "pdf": ".pdf", ".pdf": ".pdf", "pdf file": ".pdf",
-                   "a pdf": ".pdf", "a pdf file": ".pdf",
-                   "3": "", "no extension": "", "without extension": "", "extensionless": "",
-                   "4": ".docx", "docx": ".docx", ".docx": ".docx", "word": ".docx",
-                   "word document": ".docx", "a word document": ".docx",
-                   "5": ".xlsx", "xlsx": ".xlsx", ".xlsx": ".xlsx", "excel": ".xlsx",
-                   "spreadsheet": ".xlsx", "excel spreadsheet": ".xlsx",
-                   "6": ".zip", "zip": ".zip", ".zip": ".zip", "zip file": ".zip",
-                   "zip archive": ".zip"}
-        if value in {"cancel", "no", "stop", "never mind", "nevermind"}:
-            return "File creation cancelled. No file created."
-        from .creation_dialogue import type_reply
-        value = value if value in choices else type_reply(value)
-        if value in choices:
-            if monotonic() > expires:
-                return "File type choice expired. Repeat the creation request."
-            result = self.execute("create_file", {"path": str(target.with_suffix(choices[value]))})
-            return str(result.get("error", result.get("result")))
-        if value in {"yes", "y", "ok", "okay", "png", "jpg", "jpeg", "mp4"}:
-            if monotonic() > expires:
-                return "File type choice expired. Repeat the creation request."
-            self.creation_type = pending
-            return self.creation_type_prompt(target)
-        # A different request cancels the pending choice instead of silently
-        # applying a stale filename to it.
-        return None
+        # Direct commands and conversational requests share the same draft
+        # transitions. Keep the verified destination and original expiry.
+        from .creation_dialogue import DocumentDraft
+        try:
+            return DocumentDraft(target.name, None, expires, target.parent).reply(text, self)
+        except (ValueError, OSError, RuntimeError) as exc:
+            return f"File request blocked: {exc}"
 
     def offer_file_choice(self, exc, resume, policy):
         """Store a bounded, verified choice; the reply is not itself consent."""

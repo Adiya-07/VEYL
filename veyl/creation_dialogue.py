@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 from time import monotonic
 
+from .understanding import _one_edit, _NEW_COMMAND, NAME_REPLY
 from .nlu import request_body, valid_component, is_negated, outside_quotes
 
 KINDS = {"word": ".docx", "word document": ".docx", "word file": ".docx",
@@ -22,9 +23,31 @@ RESERVED = re.compile(r"\b(?:and|or|then|also|in|inside|under|at|with|containing
                       r"make|all|everything|anything|instead|if|unless|without|permissions?)\b", re.I)
 
 
+CHOICES = {**KINDS, "1": ".txt", "2": ".pdf", "3": "", "4": ".docx",
+           "5": ".xlsx", "6": ".zip", "no extension": "", "without extension": "",
+           "extensionless": "", "txt file": ".txt", "zip file": ".zip"}
+CHOICES.update({ext: ext for ext in KINDS.values()})
+
+
+def named_typo(body):
+    """Allow one structural typo to start a question, never to create a file."""
+    match = re.fullmatch(
+        r"(create|make|i need|i want|[a-z]{5,7}) (?:an? )?(?:new |blank |empty )?"
+        r"([a-z]{3,9}) (?:called|named|titled) (.+)", body, re.I)
+    if not match:
+        return None
+    action, noun = match[1].casefold(), match[2].casefold()
+    if action in {"create", "make", "i need", "i want"}:
+        if not any(_one_edit(noun, word) for word in ("file", "document")):
+            return None
+    elif noun not in {"file", "document"} or not _one_edit(action, "create"):
+        return None
+    return clean_name(match[3])
+
+
 def type_reply(text):
     body = " ".join(text.casefold().split()).rstrip(".!?")
-    body = re.sub(r"^(?:actually[, ]+)?(?:make it |go with |let['’]s go with |i(?:'d| would) like )?(?:an? )?", "", body)
+    body = re.sub(r"^(?:(?:actually|wait|sorry)[, ]+)*(?:make it |go with |let['’]s go with |i(?:'d| would) like )?(?:an? )?", "", body)
     return re.sub(r"(?:,? please| would be nice| is fine| works| instead)$", "", body)
 
 
@@ -32,7 +55,7 @@ def clean_name(value):
     quoted = len(value) > 2 and value[0] == value[-1] == '"'
     if quoted:
         value = value[1:-1]
-    elif RESERVED.search(value) or not re.fullmatch(r"[\w][\w .-]{0,150}", value):
+    elif RESERVED.search(value) or not re.fullmatch(r"[\w][\w .=-]{0,150}", value):
         return None
     if not valid_component(value) or value.casefold() in {
             "yes", "y", "ok", "okay", "no", "accept plan", "it", "this", "that",
@@ -46,25 +69,33 @@ class DocumentDraft:
     name: str | None
     extension: str | None
     expires: float
+    folder: Path | None = None
+    awaiting_name: bool = False
 
     def prompt(self):
+        if self.awaiting_name:
+            return "What name should I use?"
         if self.extension is None:
             return "What type of file would you like? Word, Excel, PDF, text or ZIP?"
-        return f"What should I call the blank {self.extension} file?"
+        return f"What should I call the blank {self.extension or 'extensionless'} file?"
 
     def advance(self, context):
+        from .language import _resolve, DEFAULT_WORKSPACE
+        from .path_policy import AccessPolicy
+        if self.name and self.extension is None:
+            target = AccessPolicy.load().check((self.folder or DEFAULT_WORKSPACE) / self.name, write=True)
+            context.creation_type = (target, self.expires)
+            return context.creation_type_prompt(target)
         if self.name is None or self.extension is None:
             context.language_dialogue = self
             return self.prompt()
-        from .language import _resolve, DEFAULT_WORKSPACE
-        from .path_policy import AccessPolicy
         suffix = Path(self.name).suffix
         if suffix and suffix.casefold() != self.extension:
             self.name = None
             context.language_dialogue = self
             return f"That extension conflicts with {self.extension}. What name should I use?"
         target = _resolve(self.name if suffix else self.name + self.extension,
-                          AccessPolicy.load(), True, DEFAULT_WORKSPACE)
+                          AccessPolicy.load(), True, self.folder or DEFAULT_WORKSPACE)
         result = context.execute("create_file", {"path": str(target)})
         return str(result.get("error", result.get("result")))
 
@@ -72,30 +103,43 @@ class DocumentDraft:
         context.language_dialogue = None
         if monotonic() > self.expires:
             return "The file request expired. No file created."
-        if is_negated(text) or text.lower().strip(" .!?") in {"no", "never mind", "nevermind"}:
-            return "File creation cancelled."
         body = request_body(text)
-        both = re.fullmatch(rf"(?:actually[, ]+)?(?:make it |go with )?(?:an? )?({TYPES})(?:,? (?:and )?(?:called|named|call it|name it)) (.+)", body, re.I)
-        if both:
-            name = clean_name(both[2])
-            if name is None:
-                context.language_dialogue = self
-                return self.prompt()
-            self.extension, self.name = KINDS[both[1].lower()], name
+        if not body:
+            return None
+        if is_negated(text) or body.casefold().strip(" .!?") in {"no", "never mind", "nevermind"}:
+            return "File creation cancelled. No file created."
+        both = re.fullmatch(
+            rf"(?:(?:no|actually|wait|sorry)[, ]+)*(?:make it |go with )?(?:an? )?"
+            rf"({TYPES})(?:,? (?:and )?(?:called|named|call it|name it)) (.+)", body, re.I)
+        correction = NAME_REPLY.fullmatch(body)
+        value = type_reply(body)
+        if re.fullmatch(r"(?:(?:no|nah|actually|wait|sorry)[, ]+)*(?:call it|name it|rename it to|change its name to)[ :=–—-]*", body, re.I):
+            self.name = None
+            self.awaiting_name = True
             return self.advance(context)
-        kind = KINDS.get(type_reply(text))
-        if kind:
-            self.extension = kind
-        else:
-            body = request_body(text)
-            match = re.fullmatch(r"(?:call it|name it|something like|use the name|actually[, ]+call it) (.+)", body, re.I)
-            if not match and re.match(r"^(?:find|show|list|help|convert|search|undo|clear|allow|grant|block|open|close|delete|move|rename|copy|make|create|i need|i want|what|where|why|how|can|could|please|read|run|take|change|actually|memory|performance|screen|zip|restore)\b", body, re.I):
-                return None
-            name = clean_name(match[1] if match else body)
-            if not name or (not match and ("?" in text or self.extension is None)):
-                context.language_dialogue = self
-                return self.prompt()
+        if both or correction:
+            name = clean_name(both[2] if both else correction[1])
+            if not name:
+                self.name = None
+                self.awaiting_name = True
+                return "Please give me a valid filename. " + self.advance(context)
             self.name = name
+            if both:
+                self.extension = KINDS[both[1].casefold()]
+            elif self.extension is None and Path(name).suffix.casefold() in KINDS.values():
+                self.extension = Path(name).suffix.casefold()
+        elif value in CHOICES and (self.name or not value.isdigit()):
+            self.extension = CHOICES[value]
+        elif START.fullmatch(body) or named_typo(body) or _NEW_COMMAND.match(body) or re.match(
+                r"^(?:help|search|clear|allow|grant|block|what|where|why|how|can|could|read|run|take|"
+                r"change|memory|performance|screen|semantic|workflow|history|permissions?|recent|"
+                r"get me|give me|start|set up|i could use|i would like|let['’]s)\b", body, re.I):
+            return None
+        elif (self.awaiting_name or self.extension is not None) and "?" not in text and not re.match(
+                r"^(?:no|nah|wait|actually|sorry|i meant|name it|call it)\b", body, re.I):
+            self.name = clean_name(body)
+        if self.name:
+            self.awaiting_name = False
         return self.advance(context)
 
 
@@ -109,11 +153,16 @@ def start_document(text, context):
         return DocumentDraft(None, None, monotonic() + 180).advance(context)
     match = START.fullmatch(body)
     if not match:
-        return None
+        name = named_typo(body)
+        if not name or Path(name).suffix:
+            return None
+        context.clear()
+        return DocumentDraft(name, None, monotonic() + 180).advance(context)
     name = clean_name(match["name"]) if match["name"] else None
     if match["name"] and not name:
         return None
-    if name and re.match(r"^(?:create|make) (?!me )", body, re.I):
+    if name and re.match(r"^(?:create|make) (?!me )", body, re.I) and (
+            match["kind"].casefold() in KINDS or Path(name).suffix or name.startswith(".")):
         return None  # Keep established direct commands and type choices.
     ext = KINDS.get(match["kind"].casefold())
     if name and not ext:

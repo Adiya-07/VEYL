@@ -127,3 +127,123 @@ class ConversationRouterTests(TestCase):
             self.say("cancel")
             self.planner.understand.assert_not_called()
             self.execute.assert_not_called()
+
+    def test_screenshot_replay_with_real_files_and_no_inference(self):
+        from veyl.executor import execute_tool_call
+        from veyl.permissions import interactive_files
+        from docx import Document
+        with patch.dict(os.environ, VEYL_CONFIRM_FILES="0"), patch("veyl.executor._log"):
+            self.ctx = SessionContext(interactive_files(execute_tool_call))
+            self.assertIn("assignemnt", self.say("yo create a file called assignemnt"))
+            self.assertIn("ai assignment", self.say("no name it - ai assignment"))
+            self.assertEqual(list(self.root.iterdir()), [self.file])
+            self.say("Word")
+            Document(self.root / "ai assignment.docx")
+            self.assertIn("ai=ssignment", self.say("yo i need a file called ai=ssignment"))
+            self.say("1")
+            self.assertIn("assignment", self.say("yo i need you to create a fike called assignment"))
+            self.say("text")
+            self.assertEqual({p.name for p in self.root.iterdir()},
+                             {"draft.txt", "ai assignment.docx", "ai=ssignment.txt", "assignment.txt"})
+            self.assertEqual(self.ctx.resolve(), self.root / "assignment.txt")
+            self.assertIn("name", self.say("rename it"))
+            self.assertIn('rename it to "final"', self.say("call it final"))
+            self.say("cancel")
+        self.planner.understand.assert_not_called()
+
+    def test_superseding_draft_and_structural_typos(self):
+        for message in ("cretae a file named fike", "make a flie called fike",
+                        "I need a documemt titled fike", "I want a file called fike"):
+            self.assertIn("'fike'", self.say(message))
+        self.execute.assert_not_called()
+        self.say("2")
+        self.execute.assert_called_once_with("create_file", {"path": str(self.root / "fike.pdf")})
+        self.planner.understand.assert_not_called()
+
+    def test_draft_keeps_folder_expiry_and_cancellation(self):
+        folder = self.root / "Backup"
+        folder.mkdir()
+        self.say("create a file called first in Backup")
+        _, expiry = self.ctx.creation_type
+        self.assertIn("New Title", self.say("no, actually change its name to New Title"))
+        self.assertEqual(self.ctx.creation_type, (folder / "New Title", expiry))
+        self.say("whatever")
+        self.assertEqual(self.ctx.creation_type, (folder / "New Title", expiry))
+        self.say("no")
+        self.assertIsNone(self.ctx.creation_type)
+        self.say("create a file called next")
+        self.say("no don't call it final.txt")
+        self.assertIsNone(self.ctx.creation_type)
+        self.execute.assert_not_called()
+        self.planner.understand.assert_not_called()
+
+    def test_unsafe_or_incomplete_correction_cannot_publish_old_name(self):
+        for answer in ("no name it - ../escape", "call it A and delete B", "call it C:\\file"):
+            self.say("create a file called original")
+            self.say(answer)
+            self.say("PDF")
+            self.execute.assert_not_called()
+            self.say("cancel")
+
+    def test_type_first_and_combined_revisions(self):
+        self.say("I need a Word document")
+        self.say("no name it - AI Homework")
+        self.execute.assert_called_once_with("create_file", {"path": str(self.root / "AI Homework.docx")})
+        self.execute.reset_mock()
+        self.say("create a file called old")
+        self.say("actually make it a PDF and call it New Name")
+        self.execute.assert_called_once_with("create_file", {"path": str(self.root / "New Name.pdf")})
+        self.planner.understand.assert_not_called()
+
+    def test_cross_operation_corrections_preserve_review(self):
+        self.ctx.remember(self.file)
+        for action, first, second, expected in [
+                ("rename it", "test", "no name it - Class Notes", '"Class Notes"'),
+                ("copy it", "Work", "nah put it in College", '"College"'),
+                ("convert it", "docx", "no make it pdf", "pdf")]:
+            self.say(action)
+            self.say(first)
+            self.assertIn(expected, self.say(second))
+            self.say("cancel")
+        self.execute.assert_not_called()
+        self.planner.understand.assert_not_called()
+
+    def test_embedding_suggestion_reuses_explicit_name_but_requires_review(self):
+        with patch.dict(os.environ, VEYL_SEMANTIC="minilm"), patch("veyl.intent_lab.IntentLab") as adapter:
+            adapter.return_value.predict.return_value.intent = "create_file"
+            reply = semantic_request("prepare a blank file called Project=AI", self.ctx, self.execute)
+            self.assertIn('"Project=AI"', reply)
+            self.assertIn("accept plan", reply)
+            self.assertIn('"Class Notes"', self.say("no, name it - Class Notes"))
+            self.say("cancel")
+            self.execute.assert_not_called()
+
+    def test_benchmark_summary_excludes_wrong_and_failed_plans_from_latency(self):
+        cases = [{"first_ms": 1, "expected_plan": False}, {"first_ms": 120, "expected_plan": True},
+                 {"expected_plan": False, "error": "TimeoutError"}]
+        data = dict(model="test", expected_plans=1, total_cases=3, errors=1, cases=cases)
+        result = benchmark.comparison_summary([data])
+        self.assertIn("120.0 ms", result)
+        self.assertIn("exact plans 1/3", result)
+        self.assertIn("errors 1", result)
+
+    def test_real_embedding_creates_reviewable_plan_with_literal_title(self):
+        directory = os.environ.get("VEYL_MINILM_DIR")
+        if not directory or not (Path(directory) / "onnx/model_quantized.onnx").is_file():
+            self.skipTest("Optional quantized model unavailable")
+        with patch.dict(os.environ, VEYL_SEMANTIC="minilm"):
+            self.assertIn('"Project=AI"', self.say("prepare a blank file called Project=AI"))
+            self.execute.assert_not_called()
+            self.assertIn("Project=AI", self.say("accept plan"))
+            self.execute.assert_not_called()
+            self.say("text")
+            self.execute.assert_called_once_with("create_file", {"path": str(self.root / "Project=AI.txt")})
+            self.planner.understand.assert_not_called()
+
+    def test_incomplete_correction_forgets_superseded_title(self):
+        self.say("create a file called old")
+        self.assertIn("name", self.say("no name it -"))
+        self.assertIn("Revised", self.say("Revised"))
+        self.say("pdf")
+        self.execute.assert_called_once_with("create_file", {"path": str(self.root / "Revised.pdf")})
+        self.planner.understand.assert_not_called()

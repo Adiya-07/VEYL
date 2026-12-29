@@ -142,6 +142,8 @@ def live_benchmark(model=None):
         ("I need photo.png as a jpg", "convert", {"source": "photo.png", "format": "jpg"}),
         ("I need a new empty file named notes.txt", "create_file", {"name": "notes.txt"}),
         ("put report.txt inside Backup", "move", {"source": "report.txt", "folder": "Backup"}),
+        ("yo i need a file called ai=ssignment", "create_file", {"name": "ai=ssignment"}),
+        ("yo i need you to create a fike called assignment", "create_file", {"name": "assignment"}),
         ("bring up Calculator", "open_app", {"app": "Calculator"}),
     )
     results = []
@@ -180,17 +182,34 @@ def live_benchmark(model=None):
                     "not total server RSS or physical memory use on an integrated GPU."}
 
 
+def comparison_summary(results):
+    """A failed request is never a fast successful prediction."""
+    lines = []
+    for result in results:
+        valid = [case["first_ms"] for case in result["cases"] if case["expected_plan"]]
+        timing = f"{median(valid):.1f} ms" if valid else "n/a"
+        lines.append(f"{result['model']} | exact plans {result['expected_plans']}/{result['total_cases']} "
+                     f"| errors {result['errors']} | median for correct plans {timing}")
+        if result["errors"] == result["total_cases"]:
+            lines.append("No usable responses. Check the Ollama client, service and installed model tag.")
+    return "\n".join(lines)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--files", type=int, default=600)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--live", action="store_true", help="Also call the local model on synthetic test prompts.")
     parser.add_argument("--models", nargs="+", help="Compare installed Ollama models on identical synthetic requests without executing them.")
+    parser.add_argument("--summary", action="store_true", help="Print a short comparison with --models.")
     args = parser.parse_args(argv)
+    if args.summary and not args.models:
+        parser.error("--summary requires --models")
     if args.models:
         if any(not name.strip() or len(name) > 128 for name in args.models):
             parser.error("Provide installed model names.")
-        print(json.dumps([live_benchmark(name) for name in dict.fromkeys(args.models)], indent=2))
+        results = [live_benchmark(name) for name in dict.fromkeys(args.models)]
+        print(comparison_summary(results) if args.summary else json.dumps(results, indent=2))
         return
     if not 20 <= args.files <= 4000 or not 1 <= args.rounds <= 10:
         parser.error("Use 20–4000 files and 1–10 rounds.")

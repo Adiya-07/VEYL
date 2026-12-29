@@ -5,6 +5,7 @@ from pathlib import Path
 class QuantizedEncoder:
     def __init__(self, directory):
         import onnxruntime as ort
+        ort.disable_telemetry_events()
         from tokenizers import Tokenizer
         root = Path(directory)
         self.tokenizer = Tokenizer.from_file(str(root / "tokenizer.json"))

@@ -34,6 +34,8 @@ REFERENCES = {
         "create budget.xlsx", "give me an empty file named draft.txt",
         "make a Word document called outline", "generate a blank PDF named form",
         "I want a new Excel spreadsheet named accounts",
+        "put together a blank document named project", "could you get me a fresh file titled draft",
+        "prepare a new file for me",
     ),
     "create_folder": (
         "create a folder called Archive", "make a directory named Projects", "add a new folder",

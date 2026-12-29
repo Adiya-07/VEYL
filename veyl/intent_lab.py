@@ -41,6 +41,10 @@ def blocked_reason(text):
 
 def normalize(text):
     text = _QUOTED.sub(" literal ", text)
+    # A title should not dominate similarity. Keep the original message for
+    # literal extraction and all policy checks in the router.
+    text = re.sub(r"\b(file|document) (called|named|titled) [\w .=-]+$",
+                  r"\1 \2 filename", text.strip(), flags=re.I)
     text = _FILE.sub(" filename ", text)
     return " ".join(text.casefold().split())
 

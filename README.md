@@ -994,6 +994,13 @@ requests locally. Try "yo i need an assignment file", "Word and call it Lab",
 A missing file reference requires a name. Cancel with "never mind". Changes
 apply only to pending requests. Completed operations are never silently redone.
 
+While VEYL is asking for a file type, you can correct the pending name.
+For example, try `create a file called first`, then `no name it - AI assignment`,
+then `Word`. The original folder and three-minute expiry still apply.
+A small typo in a creation word can start a clarification. VEYL preserves
+the spelling of the filename, including an equals sign. Quote titles with
+words such as "and". A new command can replace the draft.
+
 For optional CPU MiniLM suggestions use the same Python as VEYL, from the repo root:
 
 ```powershell
@@ -1020,10 +1027,11 @@ Similarity can be wrong and the engine can miss parts of a request.
 Compare installed Ollama models without executing any file tasks:
 
 ```powershell
-python -m veyl.benchmark --models qwen2.5:3b qwen3:4b
+python -m veyl.benchmark --models qwen2.5:3b qwen2.5:1.5b --summary
 ```
 
-This uses eight synthetic requests per model and reports exact intent and
+This uses ten synthetic requests per model, including two informal file requests.
+The summary shows median latency for correct plans. Omit `--summary` for exact intent and
 argument matches, errors, first-request timings and repeat cache hits. It
 doesn't pull models or switch the configured default. First calls may include
 model loading. Compare successful plans and errors alongside latency.

@@ -485,6 +485,12 @@ Catalog (required slots in parentheses, optional in brackets):
 """ + catalog
 
 
+NAME_REPLY = re.compile(
+    r"(?:(?:no|nah|wait|sorry|actually|i meant)[, ]+)*"
+    r"(?:call it|name it|rename it to|change (?:the |its )?name to|use the name|something like)"
+    r"(?:\s*[:=]\s*|\s+[-–—]\s+|\s+)(.+)", re.I)
+
+
 def _followup_value(key, text):
     value = text.strip()
     patterns = {
@@ -531,13 +537,14 @@ class Dialogue:
             return "Request cancelled.", True
         if monotonic() > self.expires:
             return "Request expired. Please repeat it.", True
+        name_reply = NAME_REPLY.fullmatch(value)
         correction = re.fullmatch(
-            r"(?:actually[, ]+|wait[, ]+|sorry[, ]+)(?:(?:change )?(?:the )?"
+            r"(?:(?:no|nah|actually|wait|sorry|i meant)[, ]+)+(?:(?:change )?(?:the )?"
             r"(source|folder|destination|format|name|output|page)(?: to| is)? |"
             r"(?:call it|name it|make it|put it in|use|to|into|in) )(.+)", value, re.I)
-        if correction:
+        if name_reply or correction:
             op = OPERATIONS[self.plan.intent]
-            key = (correction[1] or "").lower()
+            key = "name" if name_reply else (correction[1] or "").lower()
             if key == "destination":
                 key = "folder" if "folder" in op.required else "name"
             if not key:
@@ -545,7 +552,7 @@ class Dialogue:
             try:
                 if key not in op.required or key in {"selection", "app", "window"}:
                     raise ValueError("Specify which detail to change.")
-                updated = _followup_value(key, correction[2])
+                updated = _followup_value(key, name_reply[1] if name_reply else correction[2])
                 _literal_slot(key, updated)
                 values = self.plan.values
                 values[key] = updated
