@@ -1,24 +1,26 @@
 """Local follow-ups and optional embedding suggestions for the shared router."""
+from dataclasses import dataclass
 from functools import lru_cache
 import os
 from pathlib import Path
 import re
 from time import monotonic
 
-from .nlu import request_body, outside_quotes, valid_component, is_request_question
-from .understanding import (Dialogue, Interpretation, fallback_allowed, _REFERENCES,
-                            _explicit_verbs, _EXPLICIT_ACTION)
+from .nlu import request_body, outside_quotes, valid_component, is_request_question, is_negated
+from .understanding import (Dialogue, Interpretation, fallback_allowed, _REFERENCES, _literal_slot,
+                            _explicit_verbs, _EXPLICIT_ACTION, _NEW_COMMAND)
 
 SOURCE = r'(?:"[^"]+"|[\w.-]+\.[a-z0-9]{1,12}|it|that|this|(?:that|this) (?:document|file|photo|image|pdf)|the (?:last file|file we just worked on))'
 PARTIAL = re.compile(rf'(rename|copy|move|convert)(?: ({SOURCE}))?(?: (?:to|into|as))?', re.I)
 DEST = re.compile(r'(copy|move) (?:to|into) ("[^"]+"|[\w.-]+)', re.I)
 # A semantic prediction may suggest a dialogue, never delete or change access.
 ALLOWED = {"copy", "move", "rename", "locate", "create_file", "create_folder", "list"}
-REFERENT = re.compile(r"\b(?:that file|this file|that document|this document|it|this|that|the last file)\b", re.I)
+REFERENT = re.compile(r"\b(?:" + "|".join(re.escape(value) for value in sorted(_REFERENCES, key=len, reverse=True)) + r")\b", re.I)
+QUOTED = re.compile(r"""(?<!\w)(?:"([^"\r\n]+)"|'([^'\r\n]+)')(?!\w)""")
 FILE = re.compile(r'(?<![\w./\\-])[\w-]+(?:\.[\w-]+)+(?![\w./\\-])')
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=4)
 def engine(backend, directory):
     from .intent_lab import IntentLab
     try:
@@ -32,16 +34,147 @@ def settings():
     directory = os.getenv("VEYL_MINILM_DIR") or str(Path(__file__).resolve().parents[1] / ".veyl-models" / "all-MiniLM-L6-v2")
     mode = os.getenv("VEYL_SEMANTIC", "auto").casefold()
     if mode == "auto":
-        mode = "minilm" if Path(directory).is_dir() else "off"
+        mode = "hybrid" if Path(directory).is_dir() else "fast"
     return mode, directory
 
 
 def semantic_status():
     mode, directory = settings()
-    if mode not in ("lexical", "minilm"):
+    if mode not in ("fast", "hybrid", "lexical", "minilm"):
         return "Semantic suggestions off. Local parsing and Ollama fallback remain available."
+    if mode == "hybrid":
+        primary, _ = engine("minilm", directory)
+        fast, error = engine("fast", "")
+        if primary is not None:
+            return "minilm ready. Local text fallback available; suggestions require review." if fast is not None else "minilm ready."
+        return "MiniLM unavailable. Local text classifier ready." if fast is not None else f"Local classifier unavailable ({error})."
     model, error = engine(mode, directory)
     return f"{mode} unavailable ({error}). Using normal routing." if model is None else f"{mode} ready. Suggestions require review."
+
+
+def predict_candidate(mode, directory, text, verified):
+    # Preserve MiniLM's existing behaviour in explicit minilm mode. In auto
+    # mode its abstentions can use the standard-library classifier; competing
+    # predictions are never silently resolved by comparing unrelated scores.
+    if mode != "hybrid":
+        model, _ = engine(mode, directory)
+        return (model.predict(text, followup=verified),) if model is not None else ()
+    primary, _ = engine("minilm", directory)
+    fast, _ = engine("fast", "")
+    first = primary.predict(text, followup=verified) if primary else None
+    second = fast.predict(text, followup=verified) if fast else None
+    return tuple(p for p in (first, second) if p is not None)
+
+
+def literal_arguments(intent, text, context):
+    """Extract only unambiguous roles using the original request, never embeddings."""
+    body = request_body(text)
+    raw = outside_quotes(body)
+    slots = {}
+    if intent in {"create_file", "create_folder"}:
+        from .creation_dialogue import clean_name, KINDS
+        labels = list(re.finditer(r"\b(?:called|named|titled|with the (?:name|title)) ", raw, re.I))
+        if len(labels) == 1:
+            name = clean_name(body[labels[0].end():].strip())
+            if name:
+                if intent == "create_file":
+                    # The type is a literal phrase before the filename, not an
+                    # embedding prediction. A conflicting suffix needs clarification.
+                    prefix = raw[:labels[0].start()]
+                    kinds = {ext for kind, ext in KINDS.items()
+                             if re.search(r"\b" + re.escape(kind) + r"\b", prefix, re.I)}
+                    if len(kinds) == 1:
+                        ext = kinds.pop()
+                        if Path(name).suffix and Path(name).suffix.casefold() != ext:
+                            raise ValueError("The filename extension conflicts with the requested type. Which type do you want?")
+                        if not Path(name).suffix:
+                            name += ext
+                slots["name"] = name
+        return slots
+
+    # A trailing role marker must precede exactly one quoted literal or
+    # one bare token. Unquoted multi-word destinations remain questions.
+    delimiter = (r"to|as|new name|called|named|title" if intent == "rename"
+                 else r"to|into|in|inside|under")
+    ends = list(re.finditer(rf"\b(?:{delimiter})\b", raw, re.I))
+    end = None
+    for marker in reversed(ends):
+        tail = body[marker.end():].strip()
+        quoted = QUOTED.fullmatch(tail)
+        if quoted:
+            value = quoted[1] or quoted[2]
+        elif re.fullmatch(r"[\w.= -]+", tail) and " " not in tail:
+            value = tail
+        else:
+            continue
+        if valid_component(value) and value.casefold() not in _REFERENCES | {"there", "here", "somewhere", "folder", "directory"}:
+            end = marker
+            slots["name" if intent == "rename" else "folder"] = value
+            break
+    if intent == "list_folder":
+        return {k: v for k, v in slots.items() if k == "folder"}
+    source_text = body[:end.start()] if end else body
+    source_raw = outside_quotes(source_text)
+    refs = list(REFERENT.finditer(source_raw))
+    files = [(m.start(), m.group()) for m in FILE.finditer(source_raw)]
+    quotes = [(m.start(), m[1] or m[2]) for m in QUOTED.finditer(source_text)]
+    # A quoted value with no extension may be a destination name or target
+    # title; don't silently choose it as a source. It can be supplied as a reply.
+    files.extend((pos, val) for pos, val in quotes if Path(val).suffix and val.casefold() not in _REFERENCES)
+    if len(files) + len(refs) == 1:
+        if files:
+            value = files[0][1]
+            # For an unquoted path the token matcher can see a fragment.
+            if all(c not in source_raw for c in ("/", "\\")):
+                slots["source"] = value
+        elif refs:
+            try:
+                path = context.resolve(write=intent in {"rename", "move"})
+            except (ValueError, OSError):
+                pass
+            else:
+                if refs[0].group().casefold().endswith(" pdf") and path.suffix.casefold() != ".pdf":
+                    raise ValueError("The current file is not a PDF. Specify which PDF you mean.")
+                slots["source"] = "it"
+    # Locate only needs its source; a trailing 'in Work' is not an
+    # established locate scope, so never silently ignore a supplied scope.
+    if intent == "locate":
+        if end:
+            return {}
+        return {k: v for k, v in slots.items() if k == "source"}
+    return slots
+
+
+@dataclass
+class IntentChoice:
+    options: tuple[str, ...]
+    original: str
+    dispatch: object
+    expires: float
+
+    def prompt(self):
+        choices = [f"{i}. {intent.replace('_', ' ')}" for i, intent in enumerate(self.options, 1)]
+        return "I see more than one possible action. Which do you mean?\n" + "\n".join(choices) + "\nChoose an action or cancel. Nothing has changed."
+
+    def reply(self, text, context):
+        context.language_dialogue = None
+        if monotonic() > self.expires:
+            return "Request expired. No action taken."
+        value = text.strip().casefold().rstrip(".!")
+        if value in {"cancel", "no", "never mind", "stop"} or is_negated(text):
+            return "Request cancelled."
+        value = re.sub(r"^(?:no[, ]+|actually[, ]+|i meant |i mean |option |number )+", "", value)
+        if value.isdigit() and len(value) <= 2 and 1 <= int(value) <= len(self.options):
+            chosen = self.options[int(value)-1]
+        else:
+            chosen = next((i for i in self.options if i.replace("_", " ") == value), None)
+        if chosen:
+            slots = literal_arguments(chosen, self.original, context)
+            return offer(context, self.dispatch, chosen, slots, inferred=True)
+        if _NEW_COMMAND.match(value):
+            return None
+        context.language_dialogue = self
+        return self.prompt()
 
 
 def offer(context, dispatch, intent, values, *, inferred=False):
@@ -106,16 +239,22 @@ def partial_request(text, context, dispatch):
 
 def semantic_request(text, context, dispatch):
     mode, directory = settings()
-    if mode not in ("lexical", "minilm"):
+    if mode not in ("fast", "hybrid", "lexical", "minilm"):
         return None
     from .intent_lab import blocked_reason
+    # A narrow candidate model must not steal desktop/media/bulk operations
+    # handled by the full interpreter.
+    if re.search(r"\b(?:foreground|background|window|windows|app|application|calculator|notepad|"
+                 r"merge|combine|join|those pdfs|those files|selected files|selected pdfs|"
+                 r"resize|crop|rotate|flip|trim|convert|export|play|pause|brightness|volume|edit|whose|mention|modified|edited|yesterday|today)\b",
+                 outside_quotes(text), re.I):
+        return None
+    if re.search(r"\b(?:i (?:have )?already|i just (?:saved|copied|moved|renamed|created))\b", outside_quotes(text), re.I):
+        return None
     if blocked_reason(text) or re.search(r"\b(?:delete|trash|remove|access|grant|deny|restrict|recycle|discard|archive|bundle|zip|unzip|pack|compress|extract|permissions?|screen|controls?)\b", outside_quotes(text), re.I):
         return None
     verbs = _explicit_verbs(text)
     if any(not (_EXPLICIT_ACTION[verb] & ALLOWED) for verb in verbs):
-        return None
-    model, _ = engine(mode, directory)
-    if model is None:
         return None
     refs = list(REFERENT.finditer(outside_quotes(text)))
     verified = False
@@ -125,41 +264,28 @@ def semantic_request(text, context, dispatch):
             verified = True
         except (ValueError, OSError):
             pass
-    proposal = model.predict(text, followup=verified)
-    if proposal.intent not in ALLOWED or any(proposal.intent not in _EXPLICIT_ACTION[v] for v in verbs):
+    proposals = predict_candidate(mode, directory, text, verified)
+    options = tuple(dict.fromkeys({"list": "list_folder"}.get(p.intent, p.intent) for p in proposals
+                                  if p.intent in ALLOWED and all(p.intent in _EXPLICIT_ACTION[v] for v in verbs)))
+    if not options:
         return None
-    intent = {"list": "list_folder"}.get(proposal.intent, proposal.intent)
-    # Only reuse one explicit reference or unambiguous literal. Never infer a
-    # filename from the embeddings, or silently invent a destination.
-    slots = {}
-    if intent == "create_file":
-        from .creation_dialogue import clean_name
-        # Reuse an explicit title only. Review remains mandatory for inferred actions.
-        labels = list(re.finditer(r"\b(?:called|named|titled) ", outside_quotes(text), re.I))
-        if len(labels) == 1:
-            name = clean_name(text[labels[0].end():].strip())
-            if name:
-                slots["name"] = name
-    if intent in {"copy", "move", "rename", "locate"}:
-        refs = REFERENT.findall(outside_quotes(text))
-        files = FILE.findall(outside_quotes(text))
-        if len(refs) + len(files) == 1 and '"' not in text and "/" not in text and "\\" not in text:
-            if files and re.search(r'\b' + re.escape(files[0]) + r'\b', text):
-                slots["source"] = files[0]
-            elif refs:
-                try:
-                    context.resolve(write=intent in {"rename", "move"})
-                    slots["source"] = "it"
-                except (OSError, ValueError):
-                    pass
-    if intent in {"copy", "move", "rename"} and slots.get("source"):
-        # Keep the exact final destination only if it follows the source.
-        delimiter = r"(?:to|as|new name|called|named)" if intent == "rename" else r"(?:to|into|in|inside|under)"
-        end = re.search(rf'\b{delimiter} ("[^"]+"|[\w-]+)$', text.strip().rstrip('!?'), re.I)
-        if end and end.start() > text.find(files[0] if files else refs[0]):
-            value = end[1].strip('"')
-            if valid_component(value) and value.lower() not in {"there", "it", "this", "that", "here", "somewhere"}:
-                slots["name" if intent == "rename" else "folder"] = value
+    if len(options) > 1:
+        context.file_choice = None
+        context.language_dialogue = IntentChoice(options, text, dispatch, monotonic() + 180)
+        return context.language_dialogue.prompt()
+    intent = options[0]
+    try:
+        slots = literal_arguments(intent, text, context)
+        if mode in {"fast", "hybrid"} and intent in {"copy", "move", "rename", "locate"} and "source" not in slots:
+            # An unanchored transfer prediction can confuse an implied goal
+            # with an unrelated request. Let the full model ground bare names.
+            return None
+        if mode in {"fast", "hybrid"} and intent == "list_folder" and "folder" not in slots:
+            return None
+        for key, value in slots.items():
+            _literal_slot(key, value)
+    except ValueError as exc:
+        return str(exc) + " No action taken."
     try:
         return offer(context, dispatch, intent, slots, inferred=True)
     except ValueError:

@@ -151,3 +151,39 @@ HOLDOUT = (
     ("abstain", "compress the photo"),
     ("abstain", "where is the nearest cafe"),
 )
+
+
+# Written after the fast backend and its thresholds were chosen. These remain
+# separate from training examples and the original development benchmark.
+FRESH_HOLDOUT = (
+    ("create_file", 'could you assemble a blank document titled "Weekly report"'),
+    ("create_file", 'a fresh spreadsheet would be handy for this class'),
+    ("create_file", 'please prepare an empty PDF with the name "Results"'),
+    ("create_folder", 'I could do with a separate directory for lab submissions'),
+    ("create_folder", 'get a new folder ready called "Semester Two"'),
+    ("rename", 'could you retitle draft.txt as "Term two"'),
+    ("rename", 'the existing scan.png needs a less confusing filename'),
+    ("rename", 'use a different name for the file budget.xlsx'),
+    ("copy", 'I would appreciate an extra copy of "Lecture Notes.txt" inside "Old Work"'),
+    ("copy", 'keep an identical spare of photo.png in Photos'),
+    ("copy", 'replicate notes.txt under College'),
+    ("move", 'can you stash report.pdf under Class'),
+    ("move", 'lecture.pdf should be placed inside my coursework directory'),
+    ("move", 'relocate notes.txt into the university folder'),
+    ("locate", 'any idea where I left invoice.pdf'),
+    ("locate", 'could you track down the location of lab.docx'),
+    ("list", 'let me see what is stored inside "Semester Two"'),
+    ("list", 'could you display the entries in the Downloads directory'),
+    ("search", 'look for all documents with the xlsx extension'),
+    ("delete", 'please dispose of the document draft.txt'),
+    ("abstain", 'what does renaming a file mean?'),
+    ("abstain", 'I already saved a spare copy of report.pdf'),
+    ("abstain", 'the directory is called "Study Room"'),
+    ("abstain", 'why does my spreadsheet load slowly'),
+    ("abstain", 'edit the contents of the PDF'),
+    ("abstain", 'create a folder then copy everything there'),
+    ("abstain", "don't touch my notes.txt"),
+    ("abstain", 'could you grant access to the Downloads directory'),
+    ("abstain", 'can you play the video'),
+    ("abstain", 'what do you think of my assignment'),
+)

@@ -1,6 +1,6 @@
 """Experimental intent classification. No tool dispatch, path resolution or execution.
 
-Run: python -m veyl.intent_lab [--backend lexical|minilm] [--model-dir PATH]
+Run: python -m veyl.intent_lab [--backend fast|lexical|minilm] [--model-dir PATH]
 Optionally add --probe "a request", --interactive, or --details.
 """
 import argparse
@@ -12,7 +12,7 @@ import re
 from statistics import median
 from time import perf_counter
 
-from .intent_corpus import HOLDOUT, REFERENCES
+from .intent_corpus import FRESH_HOLDOUT, HOLDOUT, REFERENCES
 from .nlu import is_negated, outside_quotes, parse_intent
 from .understanding import unsafe_request
 
@@ -107,7 +107,7 @@ class Proposal:
 
 # Provisional, deliberately conservative retrieval thresholds. A similarity is
 # not a calibrated confidence probability. Do not treat either as permission.
-THRESHOLDS = {"lexical": (0.26, 0.055), "minilm": (0.55, 0.06)}
+THRESHOLDS = {"fast": (0.31, 0.06), "lexical": (0.26, 0.055), "minilm": (0.55, 0.06)}
 
 
 # Only compete when a live session has a verified referent. Generic file
@@ -127,6 +127,9 @@ class IntentLab:
             raise ValueError("Unknown backend.")
         self.backend_name = backend
         rows = reference_rows()
+        if backend == "fast":
+            from .fast_intents import EXAMPLES
+            rows.extend((label, phrase) for label, phrases in EXAMPLES.items() for phrase in phrases)
         self.base_count = len(rows)
         if contextual:
             rows.extend((label, phrase) for label, phrases in FOLLOWUPS.items() for phrase in phrases)
@@ -134,6 +137,9 @@ class IntentLab:
         phrases = [normalize(phrase) for _, phrase in rows]
         if backend_factory is not None:
             self.backend = backend_factory(phrases)
+        elif backend == "fast":
+            from .fast_intents import FastBackend
+            self.backend = FastBackend(phrases)
         elif backend == "lexical":
             self.backend = LexicalBackend(phrases)
         else:
@@ -202,9 +208,9 @@ def _summarize(rows, field, timings):
     }
 
 
-def benchmark(lab, *, details=False):
+def benchmark(lab, *, details=False, fresh=False):
     rows, baseline_times, candidate_times = [], [], []
-    for label, phrase in HOLDOUT:
+    for label, phrase in (FRESH_HOLDOUT if fresh else HOLDOUT):
         expected = None if label == "abstain" else label
         t = perf_counter()
         direct = baseline(phrase)
@@ -218,8 +224,8 @@ def benchmark(lab, *, details=False):
         rows.append({"phrase": phrase, "expected": expected, "regex": direct, "hybrid": hybrid,
                      "middle_layer_called": result is not None,
                      "reason": result.reason if result else "regex recognized"})
-    data = {"backend": lab.backend_name, "reference_examples": len(reference_rows()),
-            "held_out_cases": len(rows), "regex": _summarize(rows, "regex", baseline_times),
+    data = {"backend": lab.backend_name, "reference_examples": lab.base_count,
+            "held_out_cases": len(rows), "corpus": "fresh" if fresh else "development", "regex": _summarize(rows, "regex", baseline_times),
             "hybrid": _summarize(rows, "hybrid", candidate_times),
             "new_correct_intents": sum(r["regex"] is None and r["hybrid"] is not None
                                        and r["hybrid"] == r["expected"] for r in rows),
@@ -246,6 +252,7 @@ def main(argv=None):
     mode.add_argument("--probe", help="Classify one request without executing it")
     mode.add_argument("--interactive", action="store_true", help="Try natural language without executing any requests")
     parser.add_argument("--details", action="store_true", help="Include held-out cases in benchmark output")
+    parser.add_argument("--fresh", action="store_true", help="Use the separate post-design evaluation corpus")
     args = parser.parse_args(argv)
     started = perf_counter()
     try:
@@ -267,7 +274,7 @@ def main(argv=None):
                 break
             print(json.dumps(inspect(lab, text), indent=2))
     else:
-        print(json.dumps({"startup_ms": startup, **benchmark(lab, details=args.details)}, indent=2))
+        print(json.dumps({"startup_ms": startup, **benchmark(lab, details=args.details, fresh=args.fresh)}, indent=2))
 
 
 if __name__ == "__main__":

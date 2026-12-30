@@ -1020,18 +1020,36 @@ python -m veyl.main
 
 The explicit download fetches a quantized Xenova/all-MiniLM-L6-v2 encoder and
 tokenizer from Hugging Face. Only use trusted model files. Inference stays
-local. Type `semantic status` to load and check the encoder. In auto mode the
+local. Type `semantic status` to check the active classifier. In auto mode the
 router looks under .veyl-models/all-MiniLM-L6-v2 or VEYL_MINILM_DIR. It also
 accepts an existing SentenceTransformers directory with that package installed.
-Set VEYL_SEMANTIC to off to disable, or lexical for optional scikit-learn retrieval.
-Missing dependencies or an unavailable encoder leave the existing routes usable.
-Restart after installation. The older intent lab remains a separate benchmark.
+If MiniLM is missing, a standard-library word/character similarity classifier
+runs without any download or extra Python packages. When both are available,
+either can suggest an action; disagreements ask the user which action was meant.
+Neither can change permissions or silently execute an inferred action.
+Set VEYL_SEMANTIC to fast, minilm, lexical (optional scikit-learn), or off to
+choose one backend or disable suggestions. Restart after changing the setting.
 
-Explicit commands run first. For unrecognized requests the optional encoder can
+Explicit commands run first. For unfamiliar requests the candidate layer can
 suggest a reviewed rename, copy, move, locate, blank file, folder or directory
-listing. It cannot approve writes, deletions or access changes. Low confidence
-falls back to existing clarification or Ollama. Review the displayed arguments.
-Similarity can be wrong and the engine can miss parts of a request.
+listing. For example, try `I'd like an extra copy of "Assignment 2.pdf" in "College Work"`,
+`can you stash report.pdf under Class`, or `I need another version of it in Work`
+after a successful file operation. It preserves quoted names and uses verified
+session references; literal paths are still checked by the existing executor.
+Low confidence or unsupported operations fall back to clarification or Ollama.
+Review the displayed arguments. Similarity is not understanding of unrestricted
+language, and both models can be wrong.
+
+Compare the new local candidate layer against the regex baseline:
+
+```powershell
+python -m veyl.intent_lab --backend fast
+python -m veyl.intent_lab --backend fast --fresh --details
+```
+
+The original benchmark is a development set; `--fresh` runs a separate set
+written after the initial classifier and thresholds were chosen. These are
+synthetic classification tests, not full task-execution or Ollama speed tests.
 
 Compare installed Ollama models without executing any file tasks:
 

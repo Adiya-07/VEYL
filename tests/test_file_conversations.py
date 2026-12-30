@@ -181,3 +181,66 @@ class FileConversations(TestCase):
         target = self.put("test - headed.pdf")
         self.assertIn("refused", self.say('add a heading "Coursework" to that pdf'))
         self.assertEqual(target.read_text(), "original")
+
+    def test_fast_semantic_copy_move_rename_and_undo_real_files(self):
+        self.addCleanup(engine.cache_clear)
+        source = self.put("Lecture Notes.txt")
+        (self.root / "College Work").mkdir()
+        (self.root / "Class").mkdir()
+        with patch.dict(os.environ, VEYL_SEMANTIC="fast"):
+            self.assertIn('copy "Lecture Notes.txt" to "College Work"',
+                          self.say('I would appreciate an extra copy of "Lecture Notes.txt" inside "College Work"'))
+            self.assertEqual(list((self.root / "College Work").iterdir()), [])
+            self.say("accept plan")
+            copy = self.root / "College Work" / source.name
+            self.assertEqual(copy.read_text(), "original")
+            self.assertEqual(self.ctx.resolve(), copy)
+            self.assertIn('move it to "Class"', self.say("can you stash it under Class"))
+            self.assertTrue(copy.exists())
+            self.say("accept plan")
+            moved = self.root / "Class" / source.name
+            self.assertEqual(self.ctx.resolve(), moved)
+            self.assertFalse(copy.exists())
+            self.say("undo the move")
+            self.assertTrue(copy.exists())
+            self.assertFalse(moved.exists())
+            self.assertEqual(source.read_text(), "original")
+            self.assertIn('rename it to "Term two"', self.say('could you retitle it as "Term two"'))
+            self.say("accept plan")
+            self.assertEqual(self.ctx.resolve().name, "Term two.txt")
+
+    def test_fast_semantic_create_pdf_with_literal_type_and_name(self):
+        self.addCleanup(engine.cache_clear)
+        with patch.dict(os.environ, VEYL_SEMANTIC="fast"):
+            self.assertIn('"Semester notes.pdf"', self.say('could you put together a blank PDF with the name "Semester notes"'))
+            self.assertFalse((self.root / "Semester notes.pdf").exists())
+            self.say("accept plan")
+            with (self.root / "Semester notes.pdf").open("rb") as stream:
+                self.assertEqual(len(PdfReader(stream).pages), 1)
+            self.assertIn('"Lab Work"', self.say('get a fresh folder ready called "Lab Work"'))
+            self.assertFalse((self.root / "Lab Work").exists())
+            self.say("accept plan")
+            self.assertTrue((self.root / "Lab Work").is_dir())
+
+    def test_fast_semantic_refuses_mismatched_pdf_reference(self):
+        self.addCleanup(engine.cache_clear)
+        path = self.put("draft.txt")
+        self.ctx.remember(path)
+        with patch.dict(os.environ, VEYL_SEMANTIC="fast"):
+            self.assertIn("not a PDF", self.say("Could you relocate that PDF under Class"))
+            self.assertIsNone(self.ctx.language_dialogue)
+            self.assertTrue(path.exists())
+
+    def test_fast_semantic_stale_referent_and_correction(self):
+        self.addCleanup(engine.cache_clear)
+        path = self.put("draft.txt")
+        self.ctx.remember(path)
+        (self.root / "Work").mkdir()
+        (self.root / "Class").mkdir()
+        with patch.dict(os.environ, VEYL_SEMANTIC="fast"):
+            self.assertIn('copy it to "Work"', self.say("I need another version of it in Work"))
+            self.assertIn('"Class"', self.say("actually put it in Class"))
+            path.write_text("changed")
+            self.say("accept plan")
+            self.assertFalse((self.root / "Class" / path.name).exists())
+            self.assertFalse((self.root / "Work" / path.name).exists())

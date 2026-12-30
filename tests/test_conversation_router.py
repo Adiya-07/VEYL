@@ -247,3 +247,31 @@ class ConversationRouterTests(TestCase):
         self.say("pdf")
         self.execute.assert_called_once_with("create_file", {"path": str(self.root / "Revised.pdf")})
         self.planner.understand.assert_not_called()
+
+    def test_auto_fast_does_not_require_model_download(self):
+        from veyl.conversation import settings, semantic_status
+        with patch.dict(os.environ, VEYL_SEMANTIC="auto", VEYL_MINILM_DIR=str(self.root / "missing")):
+            self.assertEqual(settings()[0], "fast")
+            self.assertIn("fast ready", semantic_status())
+
+    def test_hybrid_disagreement_cannot_execute_without_chosen_review(self):
+        from veyl.intent_lab import Proposal
+        with patch.dict(os.environ, VEYL_SEMANTIC="hybrid"), patch(
+                "veyl.conversation.predict_candidate", return_value=(
+                    Proposal("copy", .7, .2, "candidate"), Proposal("move", .6, .1, "candidate"))):
+            self.assertIn("more than one possible action", self.say("can you stash draft.txt under Class"))
+            self.execute.assert_not_called()
+            self.assertIn('move "draft.txt" to "Class"', self.say("2"))
+            self.execute.assert_not_called()
+            self.say("cancel")
+            self.execute.assert_not_called()
+            self.planner.understand.assert_not_called()
+
+    def test_fast_candidate_does_not_steal_content_or_past_action(self):
+        with patch.dict(os.environ, VEYL_SEMANTIC="fast"):
+            for phrase in ("I already saved a spare copy of draft.txt",
+                           "edit the contents of the PDF",
+                           "Could you look for documents whose contents mention semester marks?"):
+                self.assertIsNone(semantic_request(phrase, self.ctx, self.execute))
+            self.assertIsNone(self.ctx.language_dialogue)
+            self.execute.assert_not_called()

@@ -430,7 +430,8 @@ class SessionContext:
             dialogue = self.language_dialogue
             from .creation_dialogue import DocumentDraft
             from .followups import Followup
-            if isinstance(dialogue, (DocumentDraft, Followup)):
+            from .conversation import IntentChoice
+            if isinstance(dialogue, (DocumentDraft, Followup, IntentChoice)):
                 try:
                     return dialogue.reply(text, self)
                 except (ValueError, OSError, RuntimeError) as exc:
