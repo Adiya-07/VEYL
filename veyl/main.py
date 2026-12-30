@@ -145,7 +145,7 @@ def main():
             print("\nAction cancelled.")
             continue
         if contextual is not None:
-            print(contextual)
+            print(context.with_suggestions(contextual))
             continue
 
         if handle_undo(user_input):
@@ -173,7 +173,7 @@ def main():
             window_session.clear()
             print(f"\nRequest refused: {exc}")
             continue
-        print(f"\nveyl> {fast_result}")
+        print(f"\nveyl> {context.with_suggestions(fast_result)}")
         print(f"[{perf_counter() - started:.2f}s elapsed, including confirmation]")
 
 

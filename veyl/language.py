@@ -37,6 +37,7 @@ READ_ALIASES = {
     "list permissions": "permissions",
     "check permission": "permissions",
     "check permissions": "permissions",
+    "check the permissions": "permissions",
 }
 
 _TOKEN = r"""(?:"[^"\r\n]+"|'[^'\r\n]+'|[^\s"']+)"""

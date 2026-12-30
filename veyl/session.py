@@ -34,6 +34,7 @@ class SessionContext:
         self.clear()
 
     def clear(self):
+        self.next_hint = None
         self.workflow = None
         self.workflow_rollback = None
         self.file_choice = None
@@ -273,7 +274,24 @@ class SessionContext:
                 "rename_file", "move_file", "copy_file", "create_file",
                 "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert", "pdf_create"}:
             self._recent(self.path, output=True)
+        if "error" not in outcome and not self.workflow_running:
+            if name == "delete_file":
+                self.next_hint = "recycle bin"
+            elif self.path and name in {"create_file", "rename_file", "copy_file", "move_file"}:
+                self.next_hint = self.file_suggestions()
         return outcome
+
+    def file_suggestions(self):
+        if self.undo_id:
+            return "where is it | undo that"
+        if self.path and self.path.suffix.lower() == ".pdf":
+            return "how many pages are in it | rename it"
+        return "rename it | move it"
+
+    def with_suggestions(self, result):
+        """Show a hint once, without changing the result used by tools."""
+        hint, self.next_hint = self.next_hint, None
+        return f"{result}\nNext: {hint}" if hint else result
 
     def _recent(self, path, *, output=False, identity=None):
         # Reuse the metadata snapshot for the in-memory and persistent
@@ -348,6 +366,20 @@ class SessionContext:
             raise
 
     def handle(self, text, show=print):
+        self.next_hint = None
+        if text.casefold().strip(" .?!") in {"what next", "what's next", "what should i do next",
+                                             "what can i do next", "suggestions", "next steps"}:
+            if self.creation_type:
+                return self.creation_type_prompt(self.creation_type[0])
+            if self.language_dialogue:
+                return self.language_dialogue.prompt()
+            if self.path:
+                try:
+                    self.resolve()
+                    return "Next: " + self.file_suggestions()
+                except (OSError, ValueError, RuntimeError):
+                    return "That file is no longer available. Try 'recent files'."
+            return "Next: recent files | recycle bin | permissions | help"
         from .help_commands import run_help_command
         from .permission_commands import access_question
         access = access_question(text)

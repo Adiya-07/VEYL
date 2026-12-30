@@ -780,6 +780,13 @@ plain-text to PDF remains unsupported.
 
 The default workspace is ~/veyl_test for fresh installations; upgraded installations may retain ~/nexus_test. The CLI displays the active workspace. All other paths are denied unless explicitly approved.
 
+Ask `Can you access Demo?` to check the rules without changing anything.
+In the terminal, `I give you access to Demo` asks for read-only or read-write
+access and previews the full target. Bare names refer to the active workspace.
+An optional workspace prefix such as `nexus_test\Demo` is accepted there.
+Downloads, Documents, Desktop and Pictures are home-folder shortcuts.
+Use an absolute path for other locations. Grants require an existing target.
+
 Direct permission commands:
 
 - `permissions`
@@ -790,7 +797,9 @@ Direct permission commands:
 
 Changes require typing CONFIRM. Blocked and read-only rules override more permissive rules. The model cannot change permissions. Protected system locations, application state and the source repository are excluded. Links, junctions and hard-linked files are refused.
 
-Read-only operations run automatically. Forward writes require y/N confirmation; deletion requires typing delete_file. Destinations are checked again after confirmation. Copy, move and rename use no-replace publication; cross-volume moves are refused.
+Type `what next?` to see suggestions for the current file or pending draft.
+Suggestions never run commands automatically. Routine file changes run directly
+in approved folders by default. Deletion requires typing `delete_file`. Destinations are checked again after confirmation. Copy, move and rename use no-replace publication; cross-volume moves are refused.
 
 ## Recovery and undo
 

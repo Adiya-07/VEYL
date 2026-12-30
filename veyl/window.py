@@ -303,6 +303,8 @@ class VeylWindow:
             self.window_session.clear()
             self.context.clear()
             result = f"Request failed: {result}"
+        elif isinstance(getattr(self, "context", None), SessionContext):
+            result = self.context.with_suggestions(result)
         self.append_result(f"{result}\n\n")
         self.set_busy(False)
 
