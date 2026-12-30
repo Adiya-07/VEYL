@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from time import monotonic
 
-from .nlu import request_body, outside_quotes, valid_component
+from .nlu import request_body, outside_quotes, valid_component, is_request_question
 from .understanding import (Dialogue, Interpretation, fallback_allowed, _REFERENCES,
                             _explicit_verbs, _EXPLICIT_ACTION)
 
@@ -14,7 +14,7 @@ PARTIAL = re.compile(rf'(rename|copy|move|convert)(?: ({SOURCE}))?(?: (?:to|into
 DEST = re.compile(r'(copy|move) (?:to|into) ("[^"]+"|[\w.-]+)', re.I)
 # A semantic prediction may suggest a dialogue, never delete or change access.
 ALLOWED = {"copy", "move", "rename", "locate", "create_file", "create_folder", "list"}
-REFERENT = re.compile(r"\b(?:that file|this file|that document|this document|it|the last file)\b", re.I)
+REFERENT = re.compile(r"\b(?:that file|this file|that document|this document|it|this|that|the last file)\b", re.I)
 FILE = re.compile(r'(?<![\w./\\-])[\w-]+(?:\.[\w-]+)+(?![\w./\\-])')
 
 
@@ -22,7 +22,7 @@ FILE = re.compile(r'(?<![\w./\\-])[\w-]+(?:\.[\w-]+)+(?![\w./\\-])')
 def engine(backend, directory):
     from .intent_lab import IntentLab
     try:
-        return IntentLab(backend, directory), None
+        return IntentLab(backend, directory, contextual=True), None
     except Exception as exc:
         # Cache a missing optional dependency, never cache a user's request.
         return None, type(exc).__name__
@@ -54,6 +54,28 @@ def offer(context, dispatch, intent, values, *, inferred=False):
 
 def partial_request(text, context, dispatch):
     body = request_body(text)
+    # A literal named "copy" must never silently replace a verified copy.
+    transfer = re.fullmatch(
+        r'(move|copy|put|shift|relocate|duplicate|make a copy of|put a copy of) '
+        r'(the copy|that copy|the duplicate|it|that file|this file|the last file)'
+        r' (?:to|in|into|under) ("[^"]+"|[\w-]+)', body, re.I)
+    if transfer and text.rstrip().endswith("?") and not is_request_question(text):
+        return "No action taken. Ask directly to move or copy a file."
+    if transfer and fallback_allowed(text):
+        verb, ref, dest = transfer.groups()
+        copied = ref.casefold() in {"the copy", "that copy", "the duplicate"}
+        if copied and context.last_change != "copy_file":
+            return "Which copy do you mean? Give its exact filename."
+        action = "copy" if "copy" in verb.lower() or verb.lower() == "duplicate" else "move"
+        if copied or verb.lower() in {"make a copy of", "put a copy of"} or ref.lower() == "the last file":
+            try:
+                context.resolve(write=action == "move")
+            except (OSError, ValueError):
+                return "I can't verify the last file. Specify the exact filename."
+            folder = dest.strip('"')
+            if not valid_component(folder) or folder.lower() in {"it", "there", "here", "this", "that"}:
+                return offer(context, dispatch, action, {"source": "it"})
+            return dispatch(Interpretation(action, (("source", "it"), ("folder", folder))).command())
     match = PARTIAL.fullmatch(body)
     dest = DEST.fullmatch(body)
     if not (match or dest) or not fallback_allowed(text):
@@ -95,7 +117,15 @@ def semantic_request(text, context, dispatch):
     model, _ = engine(mode, directory)
     if model is None:
         return None
-    proposal = model.predict(text)
+    refs = list(REFERENT.finditer(outside_quotes(text)))
+    verified = False
+    if len(refs) == 1 and not FILE.search(text) and context.path is not None:
+        try:
+            context.resolve()
+            verified = True
+        except (ValueError, OSError):
+            pass
+    proposal = model.predict(text, followup=verified)
     if proposal.intent not in ALLOWED or any(proposal.intent not in _EXPLICIT_ACTION[v] for v in verbs):
         return None
     intent = {"list": "list_folder"}.get(proposal.intent, proposal.intent)
@@ -124,7 +154,7 @@ def semantic_request(text, context, dispatch):
                     pass
     if intent in {"copy", "move", "rename"} and slots.get("source"):
         # Keep the exact final destination only if it follows the source.
-        delimiter = r"(?:to|as|new name|called|named)" if intent == "rename" else r"(?:to|into|in|inside)"
+        delimiter = r"(?:to|as|new name|called|named)" if intent == "rename" else r"(?:to|into|in|inside|under)"
         end = re.search(rf'\b{delimiter} ("[^"]+"|[\w-]+)$', text.strip().rstrip('!?'), re.I)
         if end and end.start() > text.find(files[0] if files else refs[0]):
             value = end[1].strip('"')

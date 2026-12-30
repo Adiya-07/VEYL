@@ -99,6 +99,8 @@ class Step:
 
     def describe(self):
         args = self.args
+        if self.action == "create_zip":
+            return f"Archive only the files above into {self.output}"
         if self.action == "locate":
             return f"Locate {args['source']}"
         if self.action == "create_folder":
@@ -339,6 +341,7 @@ class Workflow:
     steps: tuple
     initial: tuple
     expires: float
+    request_user: object = None
 
     def preview(self):
         lines = ["Review this workflow. No changes have been made."]
@@ -384,7 +387,19 @@ class Workflow:
                     # own interactive confirmation, before any side effect.
                     token = workflow_guard.set(lambda: verify(step.checks))
                     try:
-                        outcome = context.execute(step.action, step.args)
+                        if step.action == "create_zip":
+                            from .archives import create_zip
+                            saved = create_zip(step.args["sources"], step.output,
+                                               request_user=self.request_user,
+                                               verify_inputs=lambda: verify(step.checks))
+                            if saved is None:
+                                outcome = {"error": "User declined this action."}
+                            else:
+                                context.remember(saved, output=True)
+                                outcome = {"result": saved, "output_path": saved,
+                                           "output_witness": path_witness(saved, AccessPolicy.load())}
+                        else:
+                            outcome = context.execute(step.action, step.args)
                     finally:
                         workflow_guard.reset(token)
                     if not isinstance(outcome, dict) or "error" in outcome:

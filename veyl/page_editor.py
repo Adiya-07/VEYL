@@ -121,7 +121,7 @@ def _text_overlay(page, labels):
     page.merge_transformed_page(overlay, (a, b, c, d, e, f))
 
 
-def save_added_text(item, destination, labels):
+def save_added_text(item, destination, labels, *, heading=False):
     if not labels:
         raise PathDenied("Add text before saving.")
     expected = []
@@ -133,7 +133,15 @@ def save_added_text(item, destination, labels):
             for page_number, entries in labels.items():
                 if not 1 <= page_number <= len(writer.pages):
                     raise PathDenied("Choose a page in this PDF.")
-                _text_overlay(writer.pages[page_number - 1], entries)
+                page = writer.pages[page_number - 1]
+                if heading:
+                    if page.rotation % 360 or tuple(page.cropbox) != tuple(page.mediabox):
+                        raise PathDenied("Use the visual Add Text editor for rotated or cropped pages.")
+                    # Expand the page instead of covering existing text.
+                    top = float(page.mediabox.top) + 40
+                    page.mediabox.top = page.cropbox.top = top
+                    entries = [(x, 12 / float(page.cropbox.height), text) for x, _, text in entries]
+                _text_overlay(page, entries)
             expected.extend(_signature(page) for page in writer.pages)
             with output.open("xb") as stream:
                 writer.write(stream)

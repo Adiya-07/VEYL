@@ -21,7 +21,7 @@ MAX_RECORD_BYTES = 128 * 1024
 HISTORY_LIMIT = 20
 REVIEW_SECONDS = 180
 READ_ONLY = {"locate", "list_directory", "pdf_page_count"}
-CREATED = {"create_file", "create_folder", "pdf_create", "pdf_rotate", "pdf_extract"}
+CREATED = {"create_zip", "create_file", "create_folder", "pdf_create", "pdf_rotate", "pdf_extract"}
 MUTATIONS = CREATED | undo.SUPPORTED
 ID = re.compile(r"[0-9a-f]{32}")
 

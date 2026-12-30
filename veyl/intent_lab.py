@@ -110,12 +110,26 @@ class Proposal:
 THRESHOLDS = {"lexical": (0.26, 0.055), "minilm": (0.55, 0.06)}
 
 
+# Only compete when a live session has a verified referent. Generic file
+# searches should not become mutations based on pronoun-heavy examples.
+FOLLOWUPS = {
+    "copy": ("keep a spare of this file in Work", "leave another version of it in Projects",
+             "save an extra copy of it in Class", "I need a duplicate of it under College"),
+    "move": ("file this in the Project folder", "relocate it into Work",
+             "that file should go into Class", "put it away under School"),
+    "abstain": ("what do you think of it", "tell me about this", "explain it to me"),
+}
+
+
 class IntentLab:
-    def __init__(self, backend="lexical", model_dir=None, *, backend_factory=None):
+    def __init__(self, backend="lexical", model_dir=None, *, backend_factory=None, contextual=False):
         if backend not in THRESHOLDS:
             raise ValueError("Unknown backend.")
         self.backend_name = backend
         rows = reference_rows()
+        self.base_count = len(rows)
+        if contextual:
+            rows.extend((label, phrase) for label, phrases in FOLLOWUPS.items() for phrase in phrases)
         self.labels = [label for label, _ in rows]
         phrases = [normalize(phrase) for _, phrase in rows]
         if backend_factory is not None:
@@ -125,7 +139,7 @@ class IntentLab:
         else:
             self.backend = MiniLMBackend(phrases, model_dir)
 
-    def predict(self, text):
+    def predict(self, text, *, followup=False):
         blocked = blocked_reason(text)
         if blocked:
             return Proposal(None, None, None, blocked)
@@ -137,6 +151,8 @@ class IntentLab:
             return Proposal(None, None, None, "similarity backend unavailable")
         if not valid:
             return Proposal(None, None, None, "invalid similarity scores")
+        if not followup:
+            scores = scores[:self.base_count]
         ranked = {}
         for label, score in zip(self.labels, scores):
             ranked.setdefault(label, []).append(score)

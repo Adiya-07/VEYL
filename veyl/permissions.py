@@ -23,7 +23,7 @@ _interactive_files = ContextVar("interactive_files", default=False)
 ROUTINE_FILES = frozenset({
     "create_file", "create_folder", "copy_file", "rename_file", "move_file",
     "convert_file", "create_zip", "extract_zip",
-    "pdf_create", "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert",
+    "pdf_heading", "pdf_create", "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert",
     "pdf_merge", "pdf_compress", "pdf_rearrange", "pdf_split",
     "image_resize", "image_rotate", "image_flip", "image_crop", "image_compress",
     "media_trim", "media_compress", "media_audio",

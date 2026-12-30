@@ -45,6 +45,7 @@ class SessionContext:
         self.path = None
         self.fingerprint = None
         self.undo_id = None
+        self.last_change = None
         self.selection = ()
         self.selection_notice = "No active file selection. Search for files first."
 
@@ -259,6 +260,7 @@ class SessionContext:
                     self.path = Path(data["destination"])
                     self.fingerprint = data["fingerprint"]
                     self.undo_id = undo_id
+                    self.last_change = name
                 except (OSError, ValueError, RuntimeError, TypeError):
                     self.clear()
         if "error" not in outcome and name in {"create_file", "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert", "pdf_create"}:
@@ -369,6 +371,8 @@ class SessionContext:
         self.next_hint = None
         if text.casefold().strip(" .?!") in {"what next", "what's next", "what should i do next",
                                              "what can i do next", "suggestions", "next steps"}:
+            if self.workflow:
+                return self.workflow.preview()
             if self.creation_type:
                 return self.creation_type_prompt(self.creation_type[0])
             if self.language_dialogue:
@@ -425,7 +429,8 @@ class SessionContext:
         if self.language_dialogue is not None:
             dialogue = self.language_dialogue
             from .creation_dialogue import DocumentDraft
-            if isinstance(dialogue, DocumentDraft):
+            from .followups import Followup
+            if isinstance(dialogue, (DocumentDraft, Followup)):
                 try:
                     return dialogue.reply(text, self)
                 except (ValueError, OSError, RuntimeError) as exc:
@@ -461,7 +466,10 @@ class SessionContext:
         if command in {"how many files", "how many files are selected", "how many are selected",
                        "how many did you find"}:
             return self.describe_selection(count_only=True)
-        if UNDO_REQUEST.fullmatch(raw) and not raw.endswith("?"):
+        specific = re.fullmatch(r"(?:undo|reverse|revert) (?:the |that |my )?(?:last )?(move|copy|rename)[.!]?", raw)
+        if specific and self.last_change != specific[1] + "_file":
+            return "That isn't the latest verified change. Use 'undo list' to choose an action."
+        if (specific or UNDO_REQUEST.fullmatch(raw)) and not raw.endswith("?"):
             try:
                 return self.undo_latest(show=show)
             except (OSError, ValueError, RuntimeError, TypeError) as exc:

@@ -129,18 +129,21 @@ class SearchQuery:
     modified: str = ""
     min_size: str = ""
     folder: str = ""
+    created: str = ""
 
     def validate(self):
-        for item in (self.query, self.kind, self.contains, self.modified, self.min_size, self.folder):
+        for item in (self.query, self.kind, self.contains, self.modified, self.min_size, self.folder, self.created):
             if type(item) is not str or len(item) > 300 or any(ord(c) < 32 for c in item):
                 raise ValueError("Invalid discovery argument.")
-        if not any((self.query, self.kind, self.contains, self.modified, self.min_size)):
+        if not any((self.query, self.kind, self.contains, self.modified, self.min_size, self.created)):
             raise ValueError("Specify a topic, content, type, modification time or size.")
         for value in (self.query, self.contains):
             if value and not 1 <= len(_terms(value)) <= 12:
                 raise ValueError("Use one to twelve meaningful search words.")
         if self.kind:
             file_type(self.kind)
+        if self.created:
+            modified_window(self.created)
         if self.modified:
             modified_window(self.modified)
         if self.min_size:
@@ -165,6 +168,7 @@ class SearchResults:
     content_skipped: int
     limited: bool
     scope: Path
+    unknown_creation: int = 0
 
     def describe(self):
         if self.limited:
@@ -176,6 +180,9 @@ class SearchResults:
             when = datetime.fromtimestamp(hit.modified).strftime("%Y-%m-%d %H:%M")
             lines.append(f"{i}. {hit.path} | {hit.identity[2] / 1024:.1f} KiB | modified {when}"
                          f" | {', '.join(hit.reasons)}")
+        if self.unknown_creation:
+            lines.append(f"Creation time unavailable for {self.unknown_creation} file(s). "
+                         "These were skipped. Try searching by modified date.")
         if self.content_skipped:
             lines.append(f"{self.content_skipped} document(s) could not be content-searched within the limits.")
         if self.hits:
@@ -327,6 +334,11 @@ def _scope(folder, workspace, policy):
     return policy.check(path if path.is_absolute() else workspace / path)
 
 
+def creation_time(path):
+    info = path.stat()
+    return getattr(info, "st_birthtime", info.st_ctime if os.name == "nt" else None)
+
+
 def discover(query, policy=None, workspace=None, *, now=None):
     query.validate()
     policy = AccessPolicy.load() if policy is None else policy
@@ -339,6 +351,8 @@ def discover(query, policy=None, workspace=None, *, now=None):
     kind = file_type(query.kind) if query.kind else "file"
     suffixes = FORMAT_GROUPS.get(kind, frozenset({"." + kind})) if kind != "file" else None
     start, end = modified_window(query.modified, now) if query.modified else (float("-inf"), float("inf"))
+    created_window = modified_window(query.created, now) if query.created else None
+    unknown_creation = 0
     min_bytes = minimum_size(query.min_size) if query.min_size else 0
     topic_terms, required = _terms(query.query), _terms(query.contains)
     # Precompute static lexical work once per query rather than per file.
@@ -381,6 +395,13 @@ def discover(query, policy=None, workspace=None, *, now=None):
                         modified = identity[3] / 1e9
                         if not start <= modified < end or identity[2] < min_bytes:
                             continue
+                        if created_window:
+                            born = creation_time(path)
+                            if born is None:
+                                unknown_creation += 1
+                                continue
+                            if not created_window[0] <= born < created_window[1]:
+                                continue
                         name_tokens = set(_terms(path.stem))
                         path_tokens = folder_tokens | name_tokens
                         # A topic may match the filename, its folder, or local
@@ -441,6 +462,8 @@ def discover(query, policy=None, workspace=None, *, now=None):
                             reasons.append("local document text match")
                         if kind != "file":
                             reasons.append(f"type {kind}")
+                        if created_window:
+                            reasons.append("created " + datetime.fromtimestamp(born).strftime("%Y-%m-%d %H:%M"))
                         if query.modified:
                             label = "in the past 7 days" if query.modified.casefold() in {"recently", "last week", "past week"} else query.modified
                             reasons.append(f"modified {label}")
@@ -452,4 +475,4 @@ def discover(query, policy=None, workspace=None, *, now=None):
         except (OSError, ValueError):
             limited = True
     hits.sort(key=lambda hit: (-hit.score, -hit.modified, str(hit.path).casefold(), str(hit.path)))
-    return SearchResults(tuple(hits[:MAX_RESULTS]), len(hits), scanned, skipped, limited, root)
+    return SearchResults(tuple(hits[:MAX_RESULTS]), len(hits), scanned, skipped, limited, root, unknown_creation)

@@ -1044,3 +1044,27 @@ The summary shows median latency for correct plans. Omit `--summary` for exact i
 argument matches, errors, first-request timings and repeat cache hits. It
 doesn't pull models or switch the configured default. First calls may include
 model loading. Compare successful plans and errors alongside latency.
+
+### File conversations and reviewed batches
+
+- With a current file, try `put a copy of it in Backup`, `move the copy to College`,
+  then `undo the move`. A named undo only applies to the latest verified operation.
+  Use `undo list` for earlier records.
+- `Find that assignment I created yesterday` uses filesystem creation dates.
+  It cannot prove authorship. Files with unknown creation dates are skipped
+  and counted. Use `modified yesterday` if creation dates are unavailable.
+- With a PDF selected, say `add a heading to that PDF` and supply one line.
+  The copy has a 40-point band above the first page. Existing files are never
+  overwritten. Use the visual editor for rotated or cropped first pages.
+  The same WinAnsi font and line length limits as Add Text apply.
+- `Create a folder, move my assignments there and zip it` asks for a name.
+  Review the exact files, then type `accept workflow` or `cancel`.
+  Only top-level workspace filenames containing the word assignment or
+  assignments are matched. To choose specific files, select discovery results
+  first and say `create a folder called Class, copy selected files there and zip it`.
+  The ZIP contains only the listed files, beside the new folder.
+  Batches support 1–4 files (six total steps), up to 128 MiB of input.
+  A failure stops execution. Review `rollback last workflow` to reverse verified steps.
+
+Optional semantic suggestions use extra examples when a file reference can be
+verified. Inferred plans still require review. No model can grant permissions.

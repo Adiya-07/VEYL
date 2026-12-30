@@ -84,6 +84,14 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
         if allow_model and text.strip().casefold() == "semantic status":
             from .conversation import semantic_status
             return semantic_status()
+        if allow_model and context is not None:
+            from .followups import start_followup
+            try:
+                reply = start_followup(text, context, request_user)
+                if reply is not None:
+                    return reply
+            except (ValueError, OSError, RuntimeError) as exc:
+                return f"Request refused: {exc}"
         workflow = offer_workflow(text, context, planner.understand if allow_model else None)
         if workflow is not None:
             return workflow
