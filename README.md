@@ -1261,3 +1261,34 @@ order before replying `accept apps`. Existing app approvals still apply.
 VEYL checks all launch targets again and stops on cancellation or failure.
 Earlier apps may stay open. This supports launching two to six named apps,
 without typing into their windows or transferring data between them.
+
+## Measuring conversational accuracy
+
+Run the local conversation tests from the project root.
+
+```powershell
+python -m unittest discover -s tests -p test_language_replay.py -v
+```
+
+These 32 scripted conversations include earlier user-reported failures and
+new variants. They use temporary workspaces, temporary access rules, the fast
+classifier and the real local file tools. The tests check resulting paths,
+blank PDF page counts, referents, cancellation, transfer and undo results,
+and permission state. A fallback to Ollama fails a local case. These cases
+are regression checks used during development. Their pass rate does not
+estimate accuracy on new users' requests.
+
+With Ollama running, compare installed models on 16 separate synthetic
+single-turn requests. This evaluates the model interpreter directly, so
+local shortcuts cannot inflate the model score.
+
+```powershell
+python -m veyl.benchmark --language
+```
+
+To pin specific installed models, append `--models qwen2.5:1.5b qwen2.5:3b`.
+The JSON includes each phrase, the expected and decoded arguments, failures
+and the median time for correct responses. An incomplete request must leave
+the missing argument empty. A statement needs an explicit clarification
+response. Timeouts and malformed responses count as failures. No proposed
+action runs. The separate `--reasoning` suite evaluates multi-step goals.

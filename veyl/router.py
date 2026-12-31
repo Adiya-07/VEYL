@@ -68,6 +68,15 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
     context.resume_route = lambda: route(text, allow_model)
     try:
         if is_negated(text) or unsafe_request(text):
+            # A narrow first-person question may only collect missing details.
+            if allow_model and context is not None:
+                from .creation_dialogue import document_question
+                try:
+                    draft = document_question(text, context)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    return f"File request refused: {exc}"
+                if draft is not None:
+                    return draft
             return "No action taken. Please clarify your request."
         # Screen pixels require a direct user request, never a model-generated
         # follow-up, workflow step, or OCR-derived command.

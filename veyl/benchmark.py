@@ -263,7 +263,63 @@ def reasoning_benchmark(model):
             "median_correct_ms": median(times) if times else None, "cases": rows}
 
 
-def compare_reasoning(models=None):
+# Separate from intent_lab training examples. A missing slot is intentional:
+# guessing a name or destination is a failure even when the intent is right.
+LANGUAGE_CASES = (
+    ("Could you retitle sketch.txt as Submission", "rename", {"source": "sketch.txt", "name": "Submission"}),
+    ("I'd like another copy of quiz.pdf in Archive", "copy", {"source": "quiz.pdf", "folder": "Archive"}),
+    ("Put my timetable.pdf inside Semester", "move", {"source": "timetable.pdf", "folder": "Semester"}),
+    ("Where did I leave circuits.xlsx", "locate", {"source": "circuits.xlsx"}),
+    ("I want cover.png as a jpg", "convert", {"source": "cover.png", "format": "jpg"}),
+    ("I need a smaller version of seminar.mp4", "compress", {"source": "seminar.mp4"}),
+    ("Can you get me a blank file called AI_lab_4", "create_file", {"name": "AI_lab_4"}),
+    ("A new folder called Practicals would help", "create_folder", {"name": "Practicals"}),
+    ("Can you rename viva.pdf", "rename", {"source": "viva.pdf"}),
+    ("I need a spare copy of marks.xlsx", "copy", {"source": "marks.xlsx"}),
+    ("Could you move my slides.pdf", "move", {"source": "slides.pdf"}),
+    ("Can you make a new blank file", "create_file", {}),
+    ("I already made a copy of paper.pdf", None, {}),
+    ("The folder for my lab work is named Internal", None, {}),
+    ("I finished renaming class.txt yesterday", None, {}),
+    ("I just moved report.pdf to School", None, {}),
+)
+
+
+def language_benchmark(model):
+    """Measure the production interpreter alone. No command dispatch or file access."""
+    from .ollama_planner import OllamaPlanner, local_tag
+    from .understanding import decode, fallback_allowed
+
+    planner = OllamaPlanner(model=local_tag(model))
+    rows = []
+    for phrase, intent, slots in LANGUAGE_CASES:
+        row = dict(phrase=phrase, expected=intent, expected_slots=slots, correct=False)
+        rows.append(row)
+        if not fallback_allowed(phrase):
+            row["error"] = "blocked before inference"
+            continue
+        start = perf_counter()
+        try:
+            raw = planner.understand(phrase)
+        except Exception as exc:
+            row["error"] = type(exc).__name__
+        else:
+            try:
+                result = decode(raw, phrase)
+                row["intent"] = result.intent if result else None
+                row["slots"] = result.values if result else {}
+                row["correct"] = (row["intent"], row["slots"]) == (intent, slots)
+            except (ValueError, TypeError, RuntimeError, OSError):
+                row["error"] = "invalid proposal"
+        row["ms"] = round((perf_counter() - start) * 1000, 2)
+    times = [r["ms"] for r in rows if r["correct"]]
+    return {"model": model, "total": len(rows), "correct": len(times),
+            "unwanted_proposals": sum(r["expected"] is None and r.get("intent") is not None for r in rows),
+            "errors": sum("error" in r for r in rows),
+            "median_correct_ms": median(times) if times else None, "cases": rows}
+
+
+def compare_reasoning(models=None, *, language=False):
     from .ollama_planner import _call_ollama, local_tag
     if not models:
         names = installed_candidates()
@@ -276,7 +332,8 @@ def compare_reasoning(models=None):
             raise ValueError("Specify only installed local tags.")
     if not names:
         raise ValueError("No matching installed models. Supply --models with installed tags.")
-    return [reasoning_benchmark(name) for name in names]
+    evaluate = language_benchmark if language else reasoning_benchmark
+    return [evaluate(name) for name in names]
 
 
 def main(argv=None):
@@ -287,15 +344,17 @@ def main(argv=None):
     parser.add_argument("--models", nargs="+", help="Compare installed Ollama models on identical synthetic requests without executing them.")
     parser.add_argument("--summary", action="store_true", help="Print a short comparison with --models.")
     parser.add_argument("--installed", action="store_true", help="Compare installed small models and the configured baseline.")
-    parser.add_argument("--reasoning", action="store_true", help="Score installed models on multi-step and indirect requests.")
+    suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--language", action="store_true", help="Score exact interpretations, missing details and abstentions.")
+    suite.add_argument("--reasoning", action="store_true", help="Score installed models on multi-step and indirect requests.")
     args = parser.parse_args(argv)
-    if args.reasoning:
+    if args.reasoning or args.language:
         if args.live or args.summary or (args.installed and args.models):
-            parser.error("Use --reasoning alone or with --models.")
+            parser.error("Use one benchmark suite alone or with --models.")
         try:
-            print(json.dumps(compare_reasoning(args.models), indent=2))
+            print(json.dumps(compare_reasoning(args.models, language=args.language), indent=2))
         except Exception as exc:
-            parser.error(f"Reasoning benchmark unavailable ({type(exc).__name__}): {exc}")
+            parser.error(f"Ollama benchmark unavailable ({type(exc).__name__}): {exc}")
         return
     if args.installed:
         if args.models or args.live:

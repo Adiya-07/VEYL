@@ -14,7 +14,7 @@ KINDS = {"word": ".docx", "word document": ".docx", "word file": ".docx",
 KINDS.update({ext[1:]: ext for ext in tuple(KINDS.values())})
 TYPES = "|".join(sorted(KINDS, key=len, reverse=True))
 START = re.compile(
-    rf"(?:i (?:need|want|would like|could use)|get me|give me|start|set up|"
+    rf"(?:i (?:need|want|would like|could use)|get me|give me|start|set up|put together|"
     rf"let['’]s (?:start|make|create)|(?:create|make)(?: me)?) "
     rf"(?:an? )?(?:(?:new|blank|empty|fresh) )*(?P<kind>{TYPES}|file|document)"
     rf"(?:(?: called| named| titled) (?P<name>.+)| for (?:my |the )?[\w -]+)?", re.I)
@@ -45,10 +45,20 @@ def named_typo(body):
     return clean_name(match[3])
 
 
+# Match a whole answer around one known format. A second type, a condition,
+# an extra operation or any unexplained text must prevent a format selection.
+FORMAT_ANSWER = re.compile(
+    r"(?:(?:actually|wait|sorry)[, ]+)*"
+    r"(?:(?:make (?:it|that)|go with|let['’]s (?:go with|do)|i(?:'d| would) like|"
+    r"(?:can|could) (?:it|that) be) )?"
+    r"(?:just )?(?:an? )?(" + "|".join(map(re.escape, sorted(CHOICES, key=len, reverse=True))) + r")"
+    r"(?: would be (?:nice|great|fine|perfect)| is (?:fine|great|perfect)| works(?: for me)?|"
+    r" sounds (?:fine|good|great)| instead)?(?:,? please)?", re.I)
+
+
 def type_reply(text):
-    body = " ".join(text.casefold().split()).rstrip(".!?")
-    body = re.sub(r"^(?:(?:actually|wait|sorry)[, ]+)*(?:make it |go with |let['’]s go with |i(?:'d| would) like )?(?:an? )?", "", body)
-    return re.sub(r"(?:,? please| would be nice| is fine| works| instead)$", "", body)
+    match = FORMAT_ANSWER.fullmatch(" ".join(text.casefold().split()).rstrip(".!?"))
+    return match[1] if match else None
 
 
 def clean_name(value):
@@ -106,8 +116,19 @@ class DocumentDraft:
         body = request_body(text)
         if not body:
             return None
+        # A contrast must identify two complete formats. Other negations
+        # still cancel, including instructions such as "do not create it".
+        contrast = re.fullmatch(rf"not (?:an? )?({TYPES})(?:, | but )(?:an? )?({TYPES})", body, re.I)
+        if contrast and KINDS[contrast[1].casefold()] != KINDS[contrast[2].casefold()] and "?" not in text:
+            self.extension = KINDS[contrast[2].casefold()]
+            return self.advance(context)
+        if re.fullmatch(r"(?:what (?:are my options|(?:file )?(?:formats|types) (?:can i use|do you support))|"
+                        r"(?:show|list) (?:the )?(?:options|formats))", body, re.I):
+            return "Available formats include Word, Excel, PDF, text and ZIP. " + self.advance(context)
         if is_negated(text) or body.casefold().strip(" .!?") in {"no", "never mind", "nevermind"}:
             return "File creation cancelled. No file created."
+        if re.match(r"^(?:maybe|perhaps|unless|if|either|i don['’]?t know|unsure)\b", body, re.I):
+            return self.advance(context)
         both = re.fullmatch(
             rf"(?:(?:no|actually|wait|sorry)[, ]+)*(?:make it |go with )?(?:an? )?"
             rf"({TYPES})(?:,? (?:and )?(?:called|named|call it|name it)) (.+)", body, re.I)
@@ -133,7 +154,7 @@ class DocumentDraft:
         elif START.fullmatch(body) or named_typo(body) or _NEW_COMMAND.match(body) or re.match(
                 r"^(?:help|search|clear|allow|grant|block|what|where|why|how|can|could|read|run|take|"
                 r"change|memory|performance|screen|semantic|workflow|history|permissions?|recent|"
-                r"get me|give me|start|set up|i could use|i would like|let['’]s)\b", body, re.I):
+                r"get me|give me|start|set up|put together|i could use|i would like|let['’]s)\b", body, re.I):
             return None
         elif (self.awaiting_name or self.extension is not None) and "?" not in text and not re.match(
                 r"^(?:no|nah|wait|actually|sorry|i meant|name it|call it)\b", body, re.I):
@@ -172,3 +193,23 @@ def start_document(text, context):
         ext = suffix or None
     context.clear()
     return DocumentDraft(name, ext, monotonic() + 180).advance(context)
+
+
+def document_question(text, context):
+    """First-person requests can start a draft, never execute a write."""
+    if len(text) > 300 or is_negated(text):
+        return None
+    match = re.fullmatch(r"(?:can|could) i (?:get|have) (.+)", request_body(text), re.I)
+    if not match or RESERVED.search(outside_quotes(match[1])):
+        return None
+    request = START.fullmatch("i need " + match[1])
+    if not request:
+        return None
+    name = clean_name(request["name"]) if request["name"] else None
+    if request["name"] and not name:
+        return None
+    extension = KINDS.get(request["kind"].casefold())
+    if name and (extension or Path(name).suffix):
+        return None
+    context.clear()
+    return DocumentDraft(name, extension, monotonic() + 180).advance(context)
