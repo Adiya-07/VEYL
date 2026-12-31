@@ -1167,5 +1167,36 @@ declined operation requires inspection and is never automatically repeated.
 A continuation gets its own journal if it writes files. To reverse both
 parts, review the continuation first, then use the earlier ID from
 `workflow history`. Explicit sequences accept up to 12 steps within the
-existing request length limit. Model-generated plans and folder goals
-remain limited to six steps, with up to four files for grouped ZIP workflows.
+existing request length limit. Structured model sequences also accept up to 12 validated steps. Folder layouts
+are limited to six steps, with up to four files for grouped ZIP workflows.
+
+## Goal-based file organization
+
+Try `ensure School contains notes.txt and essay.docx`. VEYL checks the
+permitted workspace and prepares a review based on what exists.
+
+* An existing file with the requested name in School satisfies a presence
+  request regardless of contents. VEYL leaves it untouched.
+* A unique exact match elsewhere is proposed as a copy, preserving the
+  original. Multiple matches require a numbered choice.
+* If no exact source exists, choose **blank** explicitly or cancel. A new
+  file cannot recover the contents of an unavailable original.
+* Missing directories appear before the file actions. If all files are
+  present, no workflow needs to run.
+
+Use `goal status` to recheck the last workflow in this session. The final
+audit compares file metadata and directory identities against verified
+results, checks that consumed paths are absent, and accounts for later
+moves or renames. It cannot verify the meaning of document contents.
+This check runs on demand and after execution. It does not monitor files
+in the background. `clear context` discards the report.
+
+Use `replan goal` after a completed presence request to review missing
+items again. A changed file, changed source or revoked permission can
+prevent repair. VEYL never replays an uncertain write. The repair workflow
+needs its own acceptance and has its own recovery history.
+
+Indirect folder requests may use the local Ollama model to identify the
+desired layout. Directory listings are not sent with the request. The
+model can propose an outcome, while local code selects supported actions
+and applies access checks. Review the actual paths before accepting.

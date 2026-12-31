@@ -143,8 +143,10 @@ def checkpoint(context, plan, state, done, *, pages=None, collision=None, retry=
             policy.check(path, write=path in writes)
             if snapshot(path, policy) != witness:
                 raise PathDenied("A file or folder changed during recovery. No further steps ran.")
+        from .objectives import final_paths
         context.workflow = Workflow(remaining, tuple(expected.items()), expires, plan.request_user,
-                                    workspace=plan.workspace, completed_before=plan.completed_before + done)
+                                    workspace=plan.workspace, completed_before=plan.completed_before + done,
+                                    retained=final_paths(plan.steps[:done], plan.retained))
         return context.workflow.preview()
 
     draft = Followup(question + " Say cancel to stop.", answer, expires, choices)

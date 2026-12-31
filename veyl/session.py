@@ -29,6 +29,7 @@ class SessionContext:
         self.memory_warning = None
         self.current_output = None
         self.recent_files = []
+        self.goal_report = None
         self.workflow_running = False
         self.executor = execute_tool_call if executor is None else executor
         self.clear()
@@ -392,6 +393,15 @@ class SessionContext:
 
     def conversation_control(self, text):
         command = " ".join(text.casefold().split()).rstrip(" .!?")
+        if command in {"replan goal", "repair goal"}:
+            from .objectives import replan
+            return replan(self)
+        if command in {"goal status", "check goal", "verify goal", "did it work", "did you finish"}:
+            if self.workflow:
+                return "Pending review. " + self.workflow.preview()
+            if self.goal_report:
+                return self.goal_report.check()[1]
+            return "No workflow results in this session."
         if command in {"use the original", "switch to the original", "go back to the original",
                        "use the previous file", "switch to the previous file", "go back to the previous file"}:
             original = command.endswith("original")
@@ -498,6 +508,7 @@ class SessionContext:
         command = raw.rstrip("?! .")
         if is_context_clear(text):
             self.clear()
+            self.goal_report = None
             self.recent_files.clear()
             self.current_output = None
             return "Session context cleared."

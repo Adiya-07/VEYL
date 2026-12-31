@@ -11,6 +11,7 @@ import re
 from time import monotonic
 
 from .executor import workflow_guard
+from .objectives import record
 from .language import _ABSOLUTE, _CREATE_IN, _TOKEN, _unquote
 from .nlu import (is_negated, outside_quotes, parse_intent, parse_pdf_intent,
                   request_body, valid_component)
@@ -360,11 +361,15 @@ class Workflow:
     clauses: tuple = ()
     workspace: object = None
     completed_before: int = 0
+    retained: tuple = ()
+    rationale: tuple = ()
+    layout: tuple = ()
 
     def preview(self):
         lines = ["Review this workflow. No changes have been made."]
         if self.completed_before:
             lines[0] = f"Review this workflow. {self.completed_before} earlier step(s) verified. Only the remaining steps will run."
+        lines.extend(self.rationale)
         lines += [f"{i}. {step.describe()}" for i, step in enumerate(self.steps, 1)]
         if self.clauses:
             lines.append("To revise one step, say 'change step 2 to ...'.")
@@ -374,6 +379,7 @@ class Workflow:
     def run(self, context):
         state = dict(self.initial)
         completed = []
+        record(context, self, state, 0)
         counts = {}
         if monotonic() > self.expires:
             return "Workflow expired. Request it again."
@@ -490,6 +496,7 @@ class Workflow:
                 else:
                     detail = str(result)
                 completed.append(f"{i}. Completed: {step.describe()}\n{detail}")
+                record(context, self, state, i)
             except (KeyboardInterrupt, EOFError) as exc:
                 return self.stop_with_journal(journal, completed, i, "Cancelled.")
             except Exception as exc:
@@ -508,7 +515,10 @@ class Workflow:
                 journal.finish()
             except (OSError, ValueError) as exc:
                 return f"All steps verified, but journal finalization failed: {exc}. Inspect recovery history." + journal_message(journal)
-        return f"Workflow completed: {len(completed)}/{len(self.steps)} steps.\n" + "\n".join(completed) + journal_message(journal)
+        verified, report = record(context, self, state, len(completed), finished=True).check()
+        headline = (f"Workflow completed: {len(completed)}/{len(self.steps)} steps." if verified
+                    else "Steps ran, but the final result could not be verified. Inspect the files before retrying.")
+        return "\n".join([headline, *completed, report]) + journal_message(journal)
 
     def stop_with_journal(self, journal, completed, index, reason, *, declined=False, uncertain=True):
         notice = ""

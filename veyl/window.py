@@ -50,6 +50,10 @@ def chat_actions(context):
     if context.file_choice:
         return [("Cancel", "cancel")]
     actions = [("Recent files", "recent files"), ("What next?", "what next")]
+    if context.goal_report:
+        actions.append(("Goal status", "goal status"))
+        if context.goal_report.finished and context.goal_report.layout:
+            actions[1] = ("Replan goal", "replan goal")
     if context.copy_origin:
         actions.append(("Use original", "use the original"))
     return actions + [("Help", "help")]

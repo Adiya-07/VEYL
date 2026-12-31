@@ -12,6 +12,8 @@ TOPICS = {
         "  copy report.docx to Backup",
         "  move report.docx to Backup",
         "  rename report.docx to final",
+        "  ensure School contains notes.txt and essay.docx",
+        "  goal status | replan goal  (check results or repair a completed folder goal)",
         "  use the original | use the previous file",
         "  pause | resume | cancel  (pending requests)",
         "  actually move it instead  (during a copy plan)",

@@ -1,5 +1,5 @@
 """Turn a desired folder layout into a dependency-ordered, review-only plan."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 from time import monotonic
 
@@ -11,6 +11,8 @@ from . import workflows as wf
 TOKEN = r'(?:"[^"]+"|[\w.-]+)'
 FILE = re.compile(r'"[^"]+\.[\w-]+"|(?<![\w./\\-])[\w-]+(?:\.[\w-]+)+(?![\w./\\-])')
 DEST = rf'(?:(?:a|the) )?(?:new )?(?:folder|directory)(?: (?:named |called )?({TOKEN}))?'
+PRESENCE = re.compile(rf"(?:ensure|make sure) (?:that )?(?:the )?(?:folder )?({TOKEN})"
+                      r"(?: folder)? (?:has|contains|includes) (.+)", re.I)
 LAYOUT = re.compile(rf"(?:set up|prepare|create|make|build|i need|i want|give me) {DEST} "
                     r"(?:with|containing|holding) (.+)", re.I)
 TRANSFER = re.compile(rf"(copy|duplicate|move|relocate|put|organize) (.+?) (?:in|into|to|under) {DEST}", re.I)
@@ -20,9 +22,9 @@ BLOCK = re.compile(r"\b(?:delete|remove|erase|trash|access|grant|deny|run|execut
 ACTIONS = {"copy": r"cop(?:y|ies)|duplicate|backup|spare", "move": r"move|relocate|transfer",
            "create": r"create|blank|empty|fresh|new"}
 PROMPT = """Extract a desired folder layout. Return JSON only, never executable commands.
-Schema: {"folder":"literal destination name or empty string","items":[{"name":"literal filename.ext","action":"copy|move|create|ask"}]}
+Schema: {"folder":"literal destination name or empty string","items":[{"name":"literal filename.ext","action":"copy|move|create|ensure|ask"}]}
 Include each file exactly once, in mention order. Preserve literal spelling, omit surrounding quotes.
-Use create for blank files, copy for duplicates, move for explicit relocation. Otherwise use ask.
+Use create for blank files, copy for duplicates, move for explicit relocation. Use ensure for desired file presence without an explicit method. Otherwise use ask.
 Never infer a filename, path, or folder name. If other tasks are requested return {}."""
 
 
@@ -70,12 +72,15 @@ def extract(text, planner):
         if type(row) is not dict or set(row) != {"name", "action"}:
             raise ValueError
         action = row["action"]
-        if action != "ask" and (action not in ACTIONS or not re.search(
+        if action == "ensure" and any(re.search(r"\b(?:" + cue + r")\b", outside_quotes(text), re.I)
+                                      for cue in ACTIONS.values()):
+            action = "ask"
+        if action not in {"ask", "ensure"} and (action not in ACTIONS or not re.search(
                 rf'\b(?:{ACTIONS[action]})\b', outside_quotes(text), re.I)):
             raise ValueError
         # Mixed model-suggested actions need per-file clarification. A move
         # cue elsewhere in a sentence is insufficient to relocate this file.
-        if len(names) > 1 or action == "move":
+        if (len(names) > 1 and action != "ensure") or action == "move":
             action = "ask"
         items.append((literal(row["name"]), action))
     if names != [name for name, _ in items] or folder in names:
@@ -89,6 +94,12 @@ class FolderGoal:
     items: list
     expires: float
     fresh: bool
+    selected: dict = field(default_factory=dict)
+    names: tuple = field(init=False)
+
+    def __post_init__(self):
+        self.names = tuple(name for name, _ in self.items) if all(
+            action == "ensure" for _, action in self.items) else ()
 
     def review(self, context):
         def ask(question, setter, choices=()):
@@ -103,14 +114,56 @@ class FolderGoal:
                        lambda value: setattr(self, "folder", literal(value)))
         policy = AccessPolicy.load()
         builder = wf.Compiler(policy, wf.DEFAULT_WORKSPACE, context)
-        target = builder.path(self.folder, True)
+        target = builder.path(self.folder)
+        layout = (target, self.names) if self.names else ()
         state = builder.observe(target)
         if state not in {"missing", "folder"} or (self.fresh and state != "missing"):
-            raise PathDenied("That name is already in use. Choose a different folder.")
-        clauses = []
+            return ask("That folder name is taken. What other folder should I use?",
+                       lambda value: setattr(self, "folder", literal(value)))
+        clauses, reasons, retained = [], [], []
         if state == "missing":
             clauses.append(f'create a folder called "{self.folder}"')
         for i, (name, action) in enumerate(self.items):
+            if action == "ensure":
+                from .resolver import discover
+                output = policy.check(target / name)
+                observed = builder.observe(output)
+                if observed == "file":
+                    retained.append(output)
+                    reasons.append(f"Keep {output} (already present).")
+                    continue
+                if observed != "missing":
+                    raise PathDenied(f"{name} is not a regular file.")
+                candidates, _ = discover(name, policy, builder.workspace)
+                candidates = [p for p in candidates if p.name == name and p != output]
+                if not candidates:
+                    def missing(value):
+                        if value.casefold() != "blank":
+                            raise PathDenied("No file created. Choose blank explicitly to create an empty file.")
+                        self.items[i] = name, "create"
+                    return ask(f'I found no exact match for "{name}". Create a blank file or cancel?',
+                               missing, ("blank",))
+                if i in self.selected:
+                    source, witness = self.selected[i]
+                    if source not in candidates or wf.snapshot(source, policy) != witness:
+                        raise PathDenied("The selected source changed. No steps ran.")
+                elif len(candidates) == 1:
+                    source = candidates[0]
+                else:
+                    if len(candidates) > 20:
+                        raise PathDenied("Too many matches. Use a specific source path.")
+                    choices = [(p, wf.snapshot(p, policy)) for p in candidates]
+                    def select(value):
+                        if not re.fullmatch(r"[0-9]{1,2}", value) or not 1 <= int(value) <= len(choices):
+                            raise PathDenied("Invalid choice. No steps ran.")
+                        self.selected[i] = choices[int(value)-1]
+                    return ask("Which source should I copy? Reply with its number.\n" +
+                               "\n".join(f"{n}. {p}" for n, p in enumerate(candidates, 1)), select)
+                if '"' in str(source) or any(ord(c) < 32 for c in str(source)):
+                    raise PathDenied("Cannot safely represent that source.")
+                reasons.append(f"Copy {name} to preserve its original.")
+                clauses.append(f'copy "{source}" to "{self.folder}"')
+                continue
             if action == "ask":
                 def choose(value):
                     choice = value.casefold().strip(" .!")
@@ -122,6 +175,11 @@ class FolderGoal:
                 clauses.append(f'create a file called "{name}" in "{self.folder}"')
             else:
                 clauses.append(f'{action} "{name}" to "{self.folder}"')
+        if not clauses:
+            from .objectives import GoalReport
+            context.goal_report = GoalReport(tuple((p, builder.initial[p]) for p in retained), 0, 0, True, layout)
+            ok, summary = context.goal_report.check()
+            return summary + ("\nAlready present. No changes needed." if ok else "")
         if len(clauses) > 6:
             raise PathDenied("The plan exceeds six steps. Request fewer files.")
         for clause in clauses:
@@ -131,7 +189,9 @@ class FolderGoal:
                 for step in builder.steps[int(state == "missing"):]):
             raise PathDenied("Could not verify all destinations.")
         context.workflow = wf.Workflow(tuple(builder.steps), tuple(builder.initial.items()), self.expires,
-                                       clauses=tuple(clauses) if len(clauses) > 1 else (), workspace=builder.workspace)
+                                       clauses=tuple(clauses) if len(clauses) > 1 and not retained else (),
+                                       workspace=builder.workspace, retained=tuple(retained), rationale=tuple(reasons),
+                                       layout=layout)
         return context.workflow.preview()
 
 
@@ -160,7 +220,7 @@ def plan_sequence(body, context, planner, explicit):
     if wf.SEPARATOR.search(raw):
         return wf.offer_workflow(body, context, planner.understand)
     catalog = {k: list(OPERATIONS[k].required + OPERATIONS[k].optional) for k in sorted(wf.SUPPORTED_MODEL)}
-    prompt = """Split the request into 2-6 sequential file operations. Return JSON only:
+    prompt = """Split the request into 2-12 sequential file operations. Return JSON only:
 {"steps":[{"phrase":"exact continuous part of input","intent":"catalog key","evidence":"action words from phrase","slots":{"key":"literal value from phrase"}}]}.
 Copy every phrase in order, covering the complete input. Omit only connecting words.
 Use only exact evidence and slot values. No invented arguments, commands or extra tasks.
@@ -169,7 +229,7 @@ Return {} for unsupported requests. Allowed slot names by intent: """ + json.dum
     if type(response) is not str or len(response) > 8000:
         raise ValueError
     data = strict_json(response)
-    if type(data) is not dict or set(data) != {"steps"} or type(data["steps"]) is not list or not 2 <= len(data["steps"]) <= 6:
+    if type(data) is not dict or set(data) != {"steps"} or type(data["steps"]) is not list or not 2 <= len(data["steps"]) <= wf.MAX_STEPS:
         raise ValueError
     cursor, clauses = 0, []
     for row in data["steps"]:
@@ -202,14 +262,22 @@ def offer_goal(text, context, planner):
     if explicit:
         body = body[explicit.end():]
     layout, transfer = LAYOUT.fullmatch(body), TRANSFER.fullmatch(body)
+    presence = PRESENCE.fullmatch(body)
     raw = outside_quotes(body)
+    # Route indirect folder goals through one structured model call, without
+    # sending directory listings, file contents or session history.
+    if (not explicit and not (layout or transfer or presence) and FILE.search(body)
+            and re.search(r"\b(?:folder|directory)\b", raw, re.I)
+            and re.match(r"^(?:i (?:need|want|would like)|i['’]d like|make sure|ensure)\b", raw, re.I)
+            and not wf.SEPARATOR.search(raw)):
+        explicit = True
     # A second result described indirectly can lack a workflow separator.
     implied = (not explicit and FILE.search(body) and
                re.search(r"\b(?:and|also) (?:give|leave|keep|have|get|i (?:need|want))\b", raw, re.I)
                and re.search(r"\b(?:copy|move|rename|rotate|extract|duplicate|relocate)\b", raw, re.I))
     if implied and not (layout or transfer) and not wf.SEPARATOR.search(raw):
         explicit = True
-    if not (layout or transfer) and (implied or not explicit or not re.search(r"\b(?:folder|directory)\b", outside_quotes(body), re.I)
+    if not (layout or transfer or presence) and (implied or not explicit or not re.search(r"\b(?:folder|directory)\b", outside_quotes(body), re.I)
                                      or wf.SEPARATOR.search(outside_quotes(body))):
         if not explicit and (wf.SEPARATOR.search(outside_quotes(body)) or not re.match(r"(?:" + wf.ACTIONS + r")\b", body, re.I)):
             return None
@@ -235,7 +303,12 @@ def offer_goal(text, context, planner):
         return "Only unconditional folder and file goals are supported. No changes made."
     try:
         folder, items = "", None
-        if layout:
+        if presence:
+            folder = presence[1].strip('"')
+            items = local_items(presence[2], "ensure")
+            if not items:
+                raise ValueError
+        elif layout:
             folder = (layout[1] or "").strip('"')
             items = local_items(layout[2], "ask")
         elif transfer:

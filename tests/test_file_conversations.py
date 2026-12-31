@@ -577,3 +577,120 @@ class FileConversations(TestCase):
         self.assertEqual(calls, ["create_folder", "create_file", "move_file"])
         self.assertEqual((self.root / "draft.txt").read_text(), "original")
         self.assertTrue((self.root / "Coursework" / "revised.txt").exists())
+
+    def test_presence_plans_only_missing_results_and_verifies_again(self):
+        source = self.put("essay.txt")
+        folder = self.root / "School"
+        folder.mkdir()
+        existing = folder / "marks.txt"
+        existing.write_text("keep")
+        phrase = "make sure the School folder has essay.txt and marks.txt"
+        review = self.say(phrase)
+        self.assertIn("already present", review)
+        self.assertEqual([step.action for step in self.ctx.workflow.steps], ["copy_file"])
+        self.assertFalse((folder / "essay.txt").exists())
+        self.assertIn("Goal verified", self.say("accept workflow"))
+        self.assertEqual(source.read_bytes(), (folder / source.name).read_bytes())
+        self.assertEqual(existing.read_text(), "keep")
+        self.assertIn("No changes needed", self.say(phrase))
+        self.assertIsNone(self.ctx.workflow)
+        existing.unlink()
+        self.assertIn("expected file", self.say("goal status"))
+        self.say("clear context")
+        self.assertIn("No workflow", self.say("goal status"))
+        self.planner.describe_goal.assert_not_called()
+
+    def test_presence_explicit_blank_and_copy(self):
+        self.put("essay.txt")
+        self.assertIn("no exact match", self.say("ensure Study contains essay.txt and missing.txt"))
+        self.assertFalse((self.root / "Study").exists())
+        self.assertIn("Review", self.say("blank"))
+        self.assertIn("3/3", self.say("accept workflow"))
+        self.assertEqual((self.root / "Study" / "missing.txt").read_bytes(), b"")
+        self.assertIn("Goal verified", self.say("did it work?"))
+
+    def test_presence_selection_and_stale_choices(self):
+        self.put("essay.txt")
+        source = self.root / "Other"
+        source.mkdir()
+        (source / "essay.txt").write_text("selected")
+        reply = self.say("ensure School contains essay.txt")
+        self.assertIn("Which source", reply)
+        number = next(line.split(".")[0] for line in reply.splitlines() if "Other" in line)
+        (source / "essay.txt").write_text("changed source")
+        self.assertIn("changed", self.say(number))
+        self.assertIsNone(self.ctx.workflow)
+
+    def test_retained_file_change_blocks_before_writing(self):
+        folder = self.root / "Study"
+        folder.mkdir()
+        retained = folder / "existing.txt"
+        retained.write_text("keep")
+        self.put("other.txt")
+        self.say("ensure Study contains existing.txt and other.txt")
+        retained.unlink()
+        self.assertIn("stopped before step 1", self.say("accept workflow"))
+        self.assertFalse((folder / "other.txt").exists())
+        self.assertIn("incomplete", self.say("goal status"))
+
+    def test_final_audit_detects_lost_earlier_output(self):
+        original = self.ctx.executor
+        first = self.root / "one.txt"
+        def race(name, args):
+            result = original(name, args)
+            if args.get("path") == str(self.root / "two.txt"):
+                first.unlink()
+            return result
+        self.ctx.executor = race
+        self.say("create a file called one.txt then create a file called two.txt")
+        report = self.say("accept workflow")
+        self.assertIn("could not be verified", report)
+        self.assertNotIn("Workflow completed", report)
+        self.assertIn("expected file, found missing", self.say("check goal"))
+
+    def test_goal_status_redacts_revoked_paths(self):
+        self.say("create a file called one.txt then rename it to secret")
+        self.assertIn("Goal verified", self.say("accept workflow"))
+        self.policy.rules[str(self.root / "secret.txt")] = "blocked"
+        report = self.say("goal status")
+        self.assertIn("no longer accessible", report)
+        self.assertNotIn("secret", report)
+
+    def test_long_model_plan_uses_validated_steps_and_single_model_call(self):
+        import json
+        rows = [{"phrase": f"create a file called f{i}.txt", "intent": "create_file",
+                 "evidence": "create", "slots": {"name": f"f{i}.txt"}} for i in range(8)]
+        self.planner.describe_goal.return_value = json.dumps({"steps": rows})
+        request = "plan " + " also ".join(row["phrase"] for row in rows)
+        self.assertIn("8. Create", self.say(request))
+        self.planner.describe_goal.assert_called_once()
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertIn("Goal verified", self.say("accept workflow"))
+
+    def test_replan_only_missing_result_never_overwrites(self):
+        self.put("notes.txt")
+        self.put("essay.txt")
+        self.say("ensure Class contains notes.txt and essay.txt")
+        self.assertIn("Goal verified", self.say("accept workflow"))
+        copy = self.root / "Class" / "notes.txt"
+        copy.unlink()
+        self.assertIn("Review", self.say("replan goal"))
+        self.assertEqual(len(self.ctx.workflow.steps), 1)
+        self.assertFalse(copy.exists())
+        self.assertIn("Goal verified", self.say("accept workflow"))
+        copy.write_text("manually edited")
+        self.assertIn("changed", self.say("replan goal"))
+        self.assertIsNone(self.ctx.workflow)
+        self.assertEqual(copy.read_text(), "manually edited")
+
+    def test_model_layout_selects_tools_from_current_workspace(self):
+        import json
+        self.planner.describe_goal.return_value = json.dumps({
+            "folder": "Class", "items": [{"name": "notes.txt", "action": "ensure"}]})
+        self.put("notes.txt")
+        phrase = "I need notes.txt available inside the Class folder"
+        self.assertIn("Review", self.say(phrase))
+        self.assertEqual([s.action for s in self.ctx.workflow.steps], ["create_folder", "copy_file"])
+        self.assertIn("Goal verified", self.say("accept workflow"))
+        self.assertIn("No changes needed", self.say(phrase))
+        self.assertEqual(self.planner.describe_goal.call_count, 2)

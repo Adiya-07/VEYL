@@ -148,7 +148,7 @@ class OllamaPlanner:
 
     def describe_goal(self, text, prompt):
         """Return an untrusted description for the folder planner."""
-        return self._classify(text, prompt)
+        return self._classify(text, prompt, prediction_limit=1600)
 
     def understand(self, text):
         from .understanding import decode, fallback_allowed, model_prompt
@@ -182,11 +182,11 @@ class OllamaPlanner:
     def classify(self, text):
         return self._classify(text, PROMPT)
 
-    def _classify(self, text, prompt):
+    def _classify(self, text, prompt, *, prediction_limit=350):
         response = self._measure(
             _chat, model=self.model,
             messages=[{"role": "system", "content": prompt}, {"role": "user", "content": text}],
-            format="json", options=self.settings.options(prediction_limit=350),
+            format="json", options=self.settings.options(prediction_limit=prediction_limit),
             keep_alive=self.settings.keep_alive)
         return response["message"]["content"]
 
