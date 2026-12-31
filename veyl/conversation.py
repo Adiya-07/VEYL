@@ -271,6 +271,9 @@ def semantic_request(text, context, dispatch):
         return None
     if len(options) > 1:
         context.file_choice = None
+        preference = getattr(context, "transfer_preference", None)
+        if preference in options and {"move", "copy"}.issubset(options):
+            options = tuple(sorted(options, key=lambda option: option != preference))
         context.language_dialogue = IntentChoice(options, text, dispatch, monotonic() + 180)
         return context.language_dialogue.prompt()
     intent = options[0]

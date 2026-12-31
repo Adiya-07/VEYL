@@ -130,8 +130,48 @@ class MemoryStore:
             if db is None:
                 return
             db.execute("DELETE FROM entries")
+            db.execute("DROP TABLE IF EXISTS tasks")
             if disable:
                 db.execute("UPDATE settings SET enabled=0 WHERE id=1")
+
+    def task(self, action, label="", report=None):
+        """Persist only a desired layout. Never serialize a plan or approval."""
+        from . import workflows as wf
+        from .goals import FILE, literal, FolderGoal
+
+        key = _label(label).casefold() if action != "list" else ""
+        with self._connection(write=True) as db:
+            if db is None or not self._enabled(db):
+                raise PathDenied("Persistent memory is off. Type 'memory on' first.")
+            db.execute("CREATE TABLE IF NOT EXISTS tasks (key TEXT PRIMARY KEY, folder TEXT, names TEXT)")
+            if action == "list":
+                labels = [_label(row[0]) for row in db.execute("SELECT key FROM tasks ORDER BY key LIMIT 32")]
+                return "Saved tasks: " + (", ".join(labels) or "none")
+            if action == "forget":
+                deleted = db.execute("DELETE FROM tasks WHERE key=?", (key,)).rowcount
+                return "Task forgotten." if deleted else "No matching task."
+            if action == "remember":
+                if not report or not report.layout or not report.check()[0]:
+                    raise PathDenied("Complete and verify an 'ensure' folder goal first.")
+                folder, names = report.layout
+                if db.execute("SELECT 1 FROM tasks WHERE key=?", (key,)).fetchone():
+                    raise PathDenied("Task already exists. Forget it before replacing it.")
+                if db.execute("SELECT count(*) FROM tasks").fetchone()[0] >= MAX_ALIASES:
+                    raise PathDenied("Forget an unused task first.")
+                db.execute("INSERT INTO tasks VALUES (?,?,?)", (key, str(folder), json.dumps(names)))
+                return f"Saved task {key} for {folder}. Recall with 'recall task {key}'."
+            row = db.execute("SELECT folder,names FROM tasks WHERE key=?", (key,)).fetchone()
+            if not row:
+                raise PathDenied("No matching task.")
+            folder, names = Path(row[0]), json.loads(row[1])
+        policy = AccessPolicy.load()
+        if (not folder.is_absolute() or folder.parent != policy.check(wf.DEFAULT_WORKSPACE)
+                or policy.check(folder) != folder or not isinstance(names, list)
+                or not 1 <= len(names) <= 6 or any(not FILE.fullmatch(f'"{literal(n)}"') for n in names)
+                or len(set(n.casefold() for n in names)) != len(names)):
+            raise PathDenied("Task is invalid or belongs to another workspace.")
+        return FolderGoal(literal(folder.name), [(n, "ensure") for n in names],
+                          monotonic() + wf.REVIEW_SECONDS, False)
 
     def _verified(self, path, identity, policy=None):
         policy = AccessPolicy.load() if policy is None else policy
@@ -269,6 +309,19 @@ def handle_memory(context, text):
     separators = list(re.finditer(r"(?<!\S)as(?=\s|$)", outside_quotes(remember[1]), re.I)) if remember else []
     recall = re.fullmatch(r"recall (.+)", value, re.I)
     forget = re.fullmatch(r"forget memory (.+)", value, re.I)
+    task = re.fullmatch(r"(remember|recall|forget) task (.+)", value, re.I)
+    if task or command == "list tasks":
+        if any((context.workflow, context.language_dialogue, context.paused, context.file_choice,
+                context.creation_type, context.workflow_rollback)):
+            return "Finish or cancel the pending request first."
+        try:
+            if task and (is_negated(text) or re.search(r"\bthen\b", value, re.I)):
+                return "Use a direct task command."
+            result = (context.memory.task(task[1].casefold(), task[2], context.goal_report)
+                      if task else context.memory.task("list"))
+            return result if isinstance(result, str) else result.review(context)
+        except (OSError, ValueError, RuntimeError, TypeError, sqlite3.Error) as exc:
+            return f"Task request refused: {exc}"
     if command not in exact and not separators and not recall and not forget:
         return None
     context.file_choice = context.language_dialogue = context.workflow = None
@@ -285,6 +338,7 @@ def handle_memory(context, text):
             disable = command in {"memory off", "disable memory"}
             store.clear(disable=disable)
             context.clear()
+            context.transfer_preference = context.goal_report = None
             context.recent_files.clear()
             context.current_output = None
             context.memory_warning = None

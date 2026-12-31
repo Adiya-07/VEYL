@@ -19,6 +19,7 @@ Setup:
 """
 
 import os
+import re
 from collections import OrderedDict
 from time import monotonic, perf_counter
 import platform
@@ -80,9 +81,17 @@ def model_status(*, timeout_seconds=180):
     return _call_ollama("ps", timeout_seconds=timeout_seconds)
 
 
+def local_tag(name):
+    if name and ("cloud" in name.casefold() or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,127}", name)):
+        raise ValueError("Use a local Ollama tag.")
+    return name or None
+
+
 class OllamaPlanner:
     def __init__(self, model: str | None = None, *, settings=None):
         self.model = model or MODEL
+        self.fast = None if model else local_tag(os.getenv("VEYL_FAST_MODEL"))
+        self.reasoning = None if model else local_tag(os.getenv("VEYL_REASONING_MODEL"))
         self.settings = ModelSettings.load() if settings is None else settings
         self.performance = PerformanceStats()
         self._tools = None
@@ -146,17 +155,22 @@ class OllamaPlanner:
     def clear_understanding_cache(self):
         self._understanding_cache.clear()
 
+    def select_model(self, text, *, goal=False):
+        complex_request = (goal or len(text.split()) > 14 or
+                           re.search(r"\b(it|those|them|that|there|previous|instead|actually|except|then|and|after|before|also)\b", text, re.I))
+        return (self.reasoning if complex_request else self.fast) or self.model
+
     def describe_goal(self, text, prompt):
         """Return an untrusted description for the folder planner."""
-        return self._classify(text, prompt, prediction_limit=1600)
+        return self._classify(text, prompt, prediction_limit=1600, goal=True)
 
-    def understand(self, text):
+    def understand(self, text, *, contextual=False):
         from .understanding import decode, fallback_allowed, model_prompt
         if not fallback_allowed(text):
             raise ValueError("Unsupported or ambiguous request.")
         # Cache only the exact, grounded interpretation. Never cache a
         # resolved path, confirmation, tool result, or incomplete dialogue.
-        key = (self.model, self.settings, text)
+        key = (self.select_model(text, goal=contextual), self.settings, text)
         cached = self._understanding_cache.pop(key, None)
         if cached is not None and monotonic() <= cached[0]:
             try:
@@ -168,7 +182,7 @@ class OllamaPlanner:
             except (ValueError, RuntimeError, OSError):
                 pass
         self.performance.cache_misses += 1
-        raw = self._classify(text, model_prompt(self.settings.compact_prompt))
+        raw = self._classify(text, model_prompt(self.settings.compact_prompt), goal=contextual)
         try:
             interpretation = decode(raw, text)
             if interpretation is not None and not interpretation.missing:
@@ -182,9 +196,9 @@ class OllamaPlanner:
     def classify(self, text):
         return self._classify(text, PROMPT)
 
-    def _classify(self, text, prompt, *, prediction_limit=350):
+    def _classify(self, text, prompt, *, prediction_limit=350, goal=False):
         response = self._measure(
-            _chat, model=self.model,
+            _chat, model=self.select_model(text, goal=goal),
             messages=[{"role": "system", "content": prompt}, {"role": "user", "content": text}],
             format="json", options=self.settings.options(prediction_limit=prediction_limit),
             keep_alive=self.settings.keep_alive)

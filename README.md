@@ -1200,3 +1200,64 @@ Indirect folder requests may use the local Ollama model to identify the
 desired layout. Directory listings are not sent with the request. The
 model can propose an outcome, while local code selects supported actions
 and applies access checks. Review the actual paths before accepting.
+
+## Testing language understanding locally
+
+Run `python -m veyl.benchmark --reasoning` in the VS Code terminal with Ollama
+running. It checks installed small models and the configured baseline. To
+compare specific installed tags, use
+`python -m veyl.benchmark --reasoning --models qwen2.5:1.5b qwen2.5:3b`.
+Nothing is downloaded or executed from the responses. Seven synthetic cases
+test layout extraction, a missing destination, ordered references, app order
+and refusal. Each case makes one model call. The JSON report includes elapsed
+milliseconds, correctness, errors and median latency for correct answers.
+These are small smoke tests. Startup and model loading can affect a single run.
+Use the separate `--installed` benchmark for single-operation requests.
+
+Optional PowerShell settings for two locally installed models follow.
+
+```powershell
+$env:VEYL_FAST_MODEL = "qwen2.5:1.5b"
+$env:VEYL_REASONING_MODEL = "qwen2.5:3b"
+python -m veyl.main
+```
+
+Use `model routing` to see the configured tags. With neither override,
+both use VEYL_MODEL. Routing uses local cues such as request length,
+references, active selections during fallback and multi-step goals.
+It does not send selection data or history to choose a model. Fast local
+commands still skip inference. Model choices are manual until you have
+measured accuracy and latency on your hardware.
+
+## Keeping a task across restarts
+
+Try the following in VEYL with an existing essay.txt in the workspace.
+
+```text
+memory on
+ensure School contains essay.txt
+accept workflow
+remember task school
+```
+
+Skip acceptance if everything is already present. In a new session, use
+`list tasks` and `recall task school`. VEYL checks current permissions and
+plans any missing work for review. A task records the desired folder and
+filenames only. Any existing regular file with the desired name satisfies
+that presence requirement, even if its contents have changed. No approvals,
+file contents, prompts or pending operations are restored. Up to 32 named
+tasks can be stored. Use `forget task school` to remove one, or `memory off`
+to erase all task and file memory and disable tracking.
+
+When you change a pending transfer with `actually copy it instead` or
+`move it instead`, a successful accepted transfer influences the order
+of future ambiguous choices. This preference lasts until `clear context`,
+memory clearing or exit. VEYL still asks which operation you want.
+
+On Windows, try `open Notepad and Calculator` or
+`I need Calculator and Notepad ready for class`. Direct lists use local
+parsing. Indirect requests require a matching model proposal. Review the
+order before replying `accept apps`. Existing app approvals still apply.
+VEYL checks all launch targets again and stops on cancellation or failure.
+Earlier apps may stay open. This supports launching two to six named apps,
+without typing into their windows or transferring data between them.

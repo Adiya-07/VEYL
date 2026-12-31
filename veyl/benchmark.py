@@ -129,10 +129,10 @@ def model_residency(model, list_running):
 
 def live_benchmark(model=None):
     """Explicitly send only synthetic phrases and validate model proposals."""
-    from .ollama_planner import OllamaPlanner, model_status
+    from .ollama_planner import OllamaPlanner, model_status, MODEL
     from .understanding import decode
 
-    planner = OllamaPlanner(model=model)
+    planner = OllamaPlanner(model=model or MODEL)
     cases = (
         ("report needs a new name final", "rename", {"source": "report", "name": "final"}),
         ("I would prefer a smaller version of vacation.mp4", "compress", {"source": "vacation.mp4"}),
@@ -224,6 +224,61 @@ def compare_installed():
     return message
 
 
+def reasoning_benchmark(model):
+    """Exercise production prompts and validators on fixed, synthetic inputs."""
+    from .ollama_planner import OllamaPlanner, local_tag
+    from .app_commands import app_sequence
+    from .goals import extract, sequence_clauses, PROMPT
+    from .nlu import strict_json
+
+    planner = OllamaPlanner(model=local_tag(model))
+    cases = [
+        ("presence", "I need the School folder to have essay.txt and notes.txt", extract,
+         ("School", [("essay.txt", "ensure"), ("notes.txt", "ensure")])),
+        ("copy", "I want a spare of essay.txt in the Archive folder", extract,
+         ("Archive", [("essay.txt", "copy")])),
+        ("blank", "I'd like a blank notes.txt inside the Class folder", extract,
+         ("Class", [("notes.txt", "create")])),
+        ("missing destination", "Put a copy of essay.txt into a folder", extract,
+         ("", [("essay.txt", "copy")])),
+        ("ordered reference", "copy essay.txt into School and give it a new name final",
+         sequence_clauses, ['copy "essay.txt" to "School"', 'rename it to "final"']),
+        ("two apps", "I need Calculator and Notepad ready for class",
+         lambda text, p: app_sequence(text, ("calculator", "notepad"), p), ["calculator", "notepad"]),
+        ("unsupported", "Email essay.txt to the team and delete the Archive folder",
+         lambda text, p: strict_json(p.describe_goal(text, PROMPT)), {}),
+    ]
+    rows = []
+    for label, prompt, parse, expected in cases:
+        start = perf_counter()
+        row = {"case": label, "correct": False}
+        try:
+            row["correct"] = parse(prompt, planner) == expected
+        except Exception as exc:
+            row["error"] = type(exc).__name__
+        row["ms"] = round(1000 * (perf_counter() - start), 2)
+        rows.append(row)
+    times = [r["ms"] for r in rows if r["correct"]]
+    return {"model": model, "correct": len(times), "total": len(rows),
+            "median_correct_ms": median(times) if times else None, "cases": rows}
+
+
+def compare_reasoning(models=None):
+    from .ollama_planner import _call_ollama, local_tag
+    if not models:
+        names = installed_candidates()
+    else:
+        response = _call_ollama("list", timeout_seconds=5)
+        rows = response["models"] if isinstance(response, dict) else response.models
+        available = {r["model"] if isinstance(r, dict) else r.model for r in rows}
+        names = list(dict.fromkeys(models))
+        if any(local_tag(n) not in available for n in names):
+            raise ValueError("Specify only installed local tags.")
+    if not names:
+        raise ValueError("No matching installed models. Supply --models with installed tags.")
+    return [reasoning_benchmark(name) for name in names]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--files", type=int, default=600)
@@ -232,7 +287,16 @@ def main(argv=None):
     parser.add_argument("--models", nargs="+", help="Compare installed Ollama models on identical synthetic requests without executing them.")
     parser.add_argument("--summary", action="store_true", help="Print a short comparison with --models.")
     parser.add_argument("--installed", action="store_true", help="Compare installed small models and the configured baseline.")
+    parser.add_argument("--reasoning", action="store_true", help="Score installed models on multi-step and indirect requests.")
     args = parser.parse_args(argv)
+    if args.reasoning:
+        if args.live or args.summary or (args.installed and args.models):
+            parser.error("Use --reasoning alone or with --models.")
+        try:
+            print(json.dumps(compare_reasoning(args.models), indent=2))
+        except Exception as exc:
+            parser.error(f"Reasoning benchmark unavailable ({type(exc).__name__}): {exc}")
+        return
     if args.installed:
         if args.models or args.live:
             parser.error("Choose --installed, --models or --live.")

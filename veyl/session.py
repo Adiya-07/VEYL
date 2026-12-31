@@ -29,6 +29,7 @@ class SessionContext:
         self.memory_warning = None
         self.current_output = None
         self.recent_files = []
+        self.transfer_preference = None
         self.goal_report = None
         self.workflow_running = False
         self.executor = execute_tool_call if executor is None else executor
@@ -508,6 +509,7 @@ class SessionContext:
         command = raw.rstrip("?! .")
         if is_context_clear(text):
             self.clear()
+            self.transfer_preference = None
             self.goal_report = None
             self.recent_files.clear()
             self.current_output = None
@@ -534,7 +536,12 @@ class SessionContext:
                 self.language_dialogue = None
                 if accepted and reply is None:
                     try:
-                        return dialogue.dispatch(dialogue.plan.command())
+                        previous = self.undo_id
+                        result = dialogue.dispatch(dialogue.plan.command())
+                        if (dialogue.corrected and self.undo_id and previous != self.undo_id
+                                and self.last_change == dialogue.plan.intent + "_file"):
+                            self.transfer_preference = dialogue.plan.intent
+                        return result
                     except (OSError, ValueError, RuntimeError, TypeError) as exc:
                         return f"Request refused: {exc}"
             if reply is not None:

@@ -170,7 +170,13 @@ class FolderGoal:
                     if choice not in {"copy", "move", "blank", "create"}:
                         raise PathDenied("Expected copy, move or blank. Repeat the request.")
                     self.items[i] = name, "create" if choice == "blank" else choice
-                return ask(f'For "{name}", should I copy an existing file, move it, or create a blank file? Reply copy, move or blank.', choose, ('copy', 'move', 'blank'))
+                choices = ("copy", "move", "blank")
+                question = f'For "{name}", should I copy an existing file, move it, or create a blank file?'
+                preference = context.transfer_preference
+                if preference in ("copy", "move"):
+                    question += f" You last corrected a transfer to {preference}."
+                    choices = tuple(sorted(choices, key=lambda item: item != preference))
+                return ask(question + f" Reply {choices[0]}, {choices[1]} or blank.", choose, choices)
             if action == "create":
                 clauses.append(f'create a file called "{name}" in "{self.folder}"')
             else:
@@ -197,8 +203,6 @@ class FolderGoal:
 
 def plan_sequence(body, context, planner, explicit):
     """Use literal boundaries when possible, otherwise ground each proposed span."""
-    from .understanding import decode, OPERATIONS
-    import json
     raw = outside_quotes(body)
     boundary = re.compile(r"(?:,\s*|\s+(?:plus|before|after)\s+)(?=(?:" + wf.ACTIONS + r")\b)", re.I)
     cuts = list(boundary.finditer(raw))
@@ -219,6 +223,15 @@ def plan_sequence(body, context, planner, explicit):
         return wf.offer_workflow(" then ".join(clauses), context)
     if wf.SEPARATOR.search(raw):
         return wf.offer_workflow(body, context, planner.understand)
+    clauses = sequence_clauses(body, planner)
+    return wf.offer_workflow(" then ".join(clauses), context)
+
+
+def sequence_clauses(body, planner):
+    """Ground model output without compiling or executing filesystem actions."""
+    from .understanding import decode, OPERATIONS
+    import json
+    raw = outside_quotes(body)
     catalog = {k: list(OPERATIONS[k].required + OPERATIONS[k].optional) for k in sorted(wf.SUPPORTED_MODEL)}
     prompt = """Split the request into 2-12 sequential file operations. Return JSON only:
 {"steps":[{"phrase":"exact continuous part of input","intent":"catalog key","evidence":"action words from phrase","slots":{"key":"literal value from phrase"}}]}.
@@ -253,7 +266,7 @@ Return {} for unsupported requests. Allowed slot names by intent: """ + json.dum
         clauses.append(step.command())
     if body[cursor:].strip(" .!?"):
         raise ValueError
-    return wf.offer_workflow(" then ".join(clauses), context)
+    return clauses
 
 
 def offer_goal(text, context, planner):

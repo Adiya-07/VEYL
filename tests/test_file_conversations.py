@@ -336,6 +336,11 @@ class FileConversations(TestCase):
         self.say("accept plan")
         self.assertTrue(source.exists())
         self.assertTrue((self.root / "Class" / source.name).exists())
+        self.assertEqual(self.ctx.transfer_preference, "copy")
+        self.assertIn("last corrected", self.say("set up a folder called NewClass with notes.txt"))
+        self.assertFalse((self.root / "NewClass").exists())
+        self.say("clear context")
+        self.assertIsNone(self.ctx.transfer_preference)
 
     def test_desktop_chat_widgets(self):
         import tkinter as tk
@@ -694,3 +699,114 @@ class FileConversations(TestCase):
         self.assertIn("Goal verified", self.say("accept workflow"))
         self.assertIn("No changes needed", self.say(phrase))
         self.assertEqual(self.planner.describe_goal.call_count, 2)
+
+    def test_task_across_sessions_replans_without_replaying(self):
+        from veyl.memory import MemoryStore
+        db = self.root.parent / "tasks.db"
+        self.ctx.memory = MemoryStore(db)
+        self.assertIn("off", self.say("remember task school"))
+        self.assertFalse(db.exists())
+        self.say("memory on")
+        self.put("essay.txt")
+        self.say("ensure School contains essay.txt")
+        self.assertIn("Goal verified", self.say("accept workflow"))
+        self.assertIn("Saved task", self.say("remember task school"))
+        self.ctx = SessionContext(memory=MemoryStore(db))
+        self.assertIn("school", self.say("list tasks"))
+        self.assertIn("No changes needed", self.say("recall task School"))
+        path = self.root / "School" / "essay.txt"
+        path.unlink()
+        self.assertIn("Review", self.say("recall task school"))
+        self.assertFalse(path.exists())
+        self.say("cancel")
+        self.assertIn("forgotten", self.say("forget task school"))
+        self.assertIn("No matching", self.say("recall task school"))
+
+    def test_clear_memory_removes_task(self):
+        from veyl.memory import MemoryStore
+        self.ctx.memory = MemoryStore(self.root.parent / "tasks.db")
+        self.say("memory on")
+        self.put("essay.txt")
+        self.say("ensure School contains essay.txt")
+        self.say("accept workflow")
+        self.assertIn("Saved task", self.say("remember task class"))
+        self.say("memory off")
+        self.say("memory on")
+        self.assertIn("none", self.say("list tasks"))
+
+    def test_cancelled_switch_does_not_teach(self):
+        self.ctx.remember(self.put("notes.txt"))
+        self.say("move it")
+        self.say("Class")
+        self.say("actually copy it instead")
+        self.say("cancel")
+        self.assertIsNone(self.ctx.transfer_preference)
+
+    def test_app_sequence_review_and_cancellation(self):
+        from veyl.apps import AppController
+        controller = AppController()
+        with patch("veyl.apps._executable", return_value=self.root / "fake.exe"), patch("veyl.apps._launch") as launch:
+            def offer():
+                return route_request("open Notepad and Calculator", context=self.ctx,
+                                     planner=self.planner, apps=controller, window_session=Mock(),
+                                     read_command=Mock(), request_user=lambda _: "y")
+            self.assertIn("accept apps", offer())
+            self.say("cancel")
+            launch.assert_not_called()
+            self.assertIn("accept apps", offer())
+            self.assertIn("Launch requested", self.say("accept apps"))
+            self.assertEqual(launch.call_count, 2)
+            self.planner.describe_goal.assert_not_called()
+
+    def test_model_routing_and_reasoning_score(self):
+        from veyl.ollama_planner import OllamaPlanner
+        from veyl.benchmark import reasoning_benchmark
+        with patch.dict(os.environ, VEYL_FAST_MODEL="tiny", VEYL_REASONING_MODEL="large"), patch(
+                "veyl.ollama_planner._chat", return_value={"message": {"content": "{}"}}) as chat:
+            planner = OllamaPlanner()
+            planner.classify("report needs a new name final")
+            self.assertEqual(chat.call_args.kwargs["model"], "tiny")
+            planner.classify("actually use that one")
+            self.assertEqual(chat.call_args.kwargs["model"], "large")
+            planner.describe_goal("short", "prompt")
+            self.assertEqual(chat.call_args.kwargs["model"], "large")
+            chat.reset_mock()
+            score = reasoning_benchmark("pinned")
+            self.assertEqual(score["correct"], 1)
+            self.assertEqual(chat.call_count, score["total"])
+            self.assertTrue(all(c.kwargs["model"] == "pinned" for c in chat.call_args_list))
+
+    def test_app_change_blocks_entire_batch_and_unknown_target(self):
+        from veyl.app_commands import offer_apps
+        controller = Mock()
+        controller.resolve_launch.side_effect = ["a", "b", "a", "changed"]
+        self.assertIn("accept apps", offer_apps("open Notepad and Paint", self.ctx, controller, self.planner, None))
+        self.assertIn("changed", self.say("accept apps"))
+        self.assertIn("Nothing launched", offer_apps("open Notepad and Paint and Unknown",
+                                                    self.ctx, controller, self.planner, None))
+        controller.open.assert_not_called()
+        self.planner.describe_goal.assert_not_called()
+
+    def test_indirect_launch_requires_matching_names_and_order(self):
+        from veyl.app_commands import app_sequence
+        names = ("notepad", "calculator")
+        request = "I need Calculator and Notepad ready for class"
+        self.planner.describe_goal.return_value = '{"open":["Notepad","Calculator"]}'
+        with self.assertRaises(ValueError):
+            app_sequence(request, names, self.planner)
+        self.planner.describe_goal.return_value = '{"open":["Calculator","Notepad"]}'
+        self.assertEqual(app_sequence(request, names, self.planner), ["calculator", "notepad"])
+
+    def test_reasoning_fixture_checks_arguments_and_order(self):
+        from veyl.benchmark import reasoning_benchmark
+        replies = [
+            '{"folder":"School","items":[{"name":"essay.txt","action":"ensure"},{"name":"notes.txt","action":"ensure"}]}',
+            '{"folder":"Archive","items":[{"name":"essay.txt","action":"copy"}]}',
+            '{"folder":"Class","items":[{"name":"notes.txt","action":"create"}]}',
+            '{"folder":"","items":[{"name":"essay.txt","action":"copy"}]}',
+            '{"steps":[{"phrase":"copy essay.txt into School","intent":"copy","evidence":"copy",'
+            '"slots":{"source":"essay.txt","folder":"School"}},{"phrase":"give it a new name final",'
+            '"intent":"rename","evidence":"name","slots":{"source":"it","name":"final"}}]}',
+            '{"open":["Calculator","Notepad"]}', '{}']
+        with patch("veyl.ollama_planner.OllamaPlanner.describe_goal", side_effect=replies):
+            self.assertEqual(reasoning_benchmark("test")["correct"], 7)

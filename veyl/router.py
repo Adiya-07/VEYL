@@ -29,6 +29,9 @@ def route_request(text, *, planner, context, apps, window_session, read_command,
     stats = getattr(planner, "performance", None)
     if isinstance(stats, PerformanceStats) and allow_model:
         command = " ".join(text.casefold().split()).rstrip(".!")
+        if command == "model routing":
+            return (f"Short requests: {planner.select_model('simple')}\n"
+                    f"Follow-ups and goals: {planner.select_model('', goal=True)}")
         if command in {"performance", "performance status", "show performance"}:
             return stats.describe(planner.settings)
         if command == "performance reset":
@@ -93,6 +96,10 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
             except (ValueError, OSError, RuntimeError) as exc:
                 return f"Request refused: {exc}"
         if allow_model and context is not None:
+            from .app_commands import offer_apps
+            proposed = offer_apps(text, context, apps, planner, request_user)
+            if proposed is not None:
+                return proposed
             from .goals import offer_goal
             goal = offer_goal(text, context, planner)
             if goal is not None:
@@ -135,6 +142,12 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
         suggestion = semantic_request(text, context, lambda command: route(command, False))
         if suggestion is not None:
             return suggestion
-        return propose(text, planner.understand, context, lambda command: route(command, False))
+        from .ollama_planner import OllamaPlanner
+        classify = planner.understand
+        if isinstance(planner, OllamaPlanner) and (getattr(context, "selection", ())
+                                                  or getattr(context, "paused", None)):
+            # Only select a model locally. No history, filenames or selection data are appended.
+            classify = lambda value: planner.understand(value, contextual=True)
+        return propose(text, classify, context, lambda command: route(command, False))
     finally:
         context.resume_route = previous

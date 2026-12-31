@@ -523,6 +523,7 @@ class Dialogue:
     plan: Interpretation
     dispatch: Callable[[str], str | None]
     expires: float
+    corrected: bool = False
 
     def prompt(self):
         if self.plan.missing:
@@ -539,6 +540,7 @@ class Dialogue:
             return "Request expired. Please repeat it.", True
         switch = re.fullmatch(r"(?:actually[, ]+|no[, ]+|i meant )?(copy|move)(?: it| that)? instead[.!]?", value, re.I)
         if switch and self.plan.intent in {"copy", "move"}:
+            self.corrected |= self.plan.intent != switch[1].casefold()
             self.plan = Interpretation(switch[1].casefold(), self.plan.slots)
             return self.prompt(), False
         name_reply = NAME_REPLY.fullmatch(value)
