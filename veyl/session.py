@@ -35,6 +35,8 @@ class SessionContext:
 
     def clear(self):
         self.next_hint = None
+        self.copy_origin = None
+        self.paused = None
         self.workflow = None
         self.workflow_rollback = None
         self.file_choice = None
@@ -242,6 +244,13 @@ class SessionContext:
 
     def execute(self, name, args):
         """Track the last successful single-file mutation; never parse model prose."""
+        prior, origin = self.path, self.copy_origin
+        if name == "copy_file":
+            try:
+                source = AccessPolicy.load().check(args["source"])
+                origin = source, _selection_identity(source)
+            except (KeyError, OSError, ValueError, TypeError):
+                origin = None
         # A new search supersedes the active reference, including implicit undo.
         # Read-only directory listings preserve context; writes invalidate it.
         if name not in {"list_directory", "pdf_page_count"}:
@@ -261,6 +270,8 @@ class SessionContext:
                     self.fingerprint = data["fingerprint"]
                     self.undo_id = undo_id
                     self.last_change = name
+                    if name == "copy_file" or (origin and Path(args.get("source", "")) == prior):
+                        self.copy_origin = origin
                 except (OSError, ValueError, RuntimeError, TypeError):
                     self.clear()
         if "error" not in outcome and name in {"create_file", "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert", "pdf_create"}:
@@ -367,8 +378,78 @@ class SessionContext:
             self.clear()
             raise
 
+    def verified_recent(self, command):
+        items = self.recent_files if command == "recent files" else [self.current_output]
+        verified = []
+        for item in filter(None, items):
+            try:
+                path = AccessPolicy.load().check(item[0])
+                if _selection_identity(path) == item[1]:
+                    verified.append(str(path))
+            except (OSError, ValueError):
+                continue
+        return "\n".join(verified) or "No verified files available."
+
+    def conversation_control(self, text):
+        command = " ".join(text.casefold().split()).rstrip(" .!?")
+        if command in {"use the original", "switch to the original", "go back to the original",
+                       "use the previous file", "switch to the previous file", "go back to the previous file"}:
+            original = command.endswith("original")
+            item = self.copy_origin if original else next(
+                (entry for entry in self.recent_files if entry[0] != self.path), None)
+            if not item:
+                return "No matching file reference. Try recent files."
+            try:
+                path = AccessPolicy.load().check(item[0])
+                if _selection_identity(path) != item[1]:
+                    raise PathDenied("File changed.")
+                self.remember(path)
+                return self.location()
+            except (OSError, ValueError, RuntimeError):
+                return "That reference changed or is inaccessible. Specify the file again."
+        if command in {"pause", "hold on", "pause that", "wait a second"}:
+            if self.paused:
+                return "Already paused. Say resume or cancel."
+            for attr in ("workflow", "creation_type", "language_dialogue"):
+                draft = getattr(self, attr)
+                if draft is not None:
+                    self.paused = (attr, draft)
+                    setattr(self, attr, None)
+                    return "Paused. Say resume or cancel. The original time limit still applies."
+            return None
+        if self.paused:
+            if command in {"resume", "continue", "resume that", "pick up where we left off"}:
+                attr, draft = self.paused
+                self.paused = None
+                expiry = draft[1] if attr == "creation_type" else draft.expires
+                if monotonic() > expiry:
+                    return "Request expired. Please repeat it."
+                setattr(self, attr, draft)
+                if attr == "workflow":
+                    return draft.preview()
+                return self.creation_type_prompt(draft[0]) if attr == "creation_type" else draft.prompt()
+            if command in {"cancel", "stop", "never mind", "no"}:
+                self.paused = None
+                return "Paused request cancelled."
+            if command not in {"help", "recent files", "where is it", "where is it now",
+                               "where is the output", "what next", "semantic status"}:
+                self.paused = None
+        # A read-only aside must never become a filename, heading or folder.
+        if command in {"recent files", "where is it", "where is it now", "where is the output"}:
+            if command.startswith("where is it"):
+                try:
+                    return self.location()
+                except (ValueError, OSError, RuntimeError) as exc:
+                    return f"Cannot resolve reference: {exc}"
+            return self.verified_recent(command)
+        return None
+
     def handle(self, text, show=print):
         self.next_hint = None
+        if not self.workflow_running:
+            reply = self.conversation_control(text)
+            if reply is not None:
+                return reply
         if text.casefold().strip(" .?!") in {"what next", "what's next", "what should i do next",
                                              "what can i do next", "suggestions", "next steps"}:
             if self.workflow:
@@ -450,17 +531,6 @@ class SessionContext:
         choice = self.handle_file_choice(text)
         if choice is not None:
             return choice
-        if command in {"recent files", "where is the output"}:
-            items = self.recent_files if command == "recent files" else [self.current_output]
-            verified = []
-            for item in filter(None, items):
-                try:
-                    path = AccessPolicy.load().check(item[0])
-                    if _selection_identity(path) == item[1]:
-                        verified.append(str(path))
-                except (OSError, ValueError):
-                    continue
-            return "\n".join(verified) or "No verified files available."
         if command in {"show selected files", "show those files", "list those files",
                        "show these files", "where are those files", "where are they"}:
             return self.describe_selection()
@@ -475,7 +545,7 @@ class SessionContext:
                 return self.undo_latest(show=show)
             except (OSError, ValueError, RuntimeError, TypeError) as exc:
                 return f"Undo refused or failed: {exc}"
-        if command in {"where is it", "where is it now", "where is that file", "where is it?"}:
+        if command == "where is that file":
             try:
                 return self.location()
             except (OSError, ValueError, RuntimeError, TypeError) as exc:

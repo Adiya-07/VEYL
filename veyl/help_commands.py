@@ -12,6 +12,10 @@ TOPICS = {
         "  copy report.docx to Backup",
         "  move report.docx to Backup",
         "  rename report.docx to final",
+        "  use the original | use the previous file",
+        "  pause | resume | cancel  (pending requests)",
+        "  actually move it instead  (during a copy plan)",
+        "  change step 2 to copy report.docx into Backup  (before workflow acceptance)",
         "  delete report.docx  (requires typed confirmation; moves to recovery)",
         "Blank types: TXT, PDF, DOCX, XLSX, ZIP or intentional no extension. "
         "Use an exact filename and an approved destination.",

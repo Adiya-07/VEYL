@@ -1086,3 +1086,31 @@ model loading. Compare successful plans and errors alongside latency.
 
 Optional semantic suggestions use extra examples when a file reference can be
 verified. Inferred plans still require review. No model can grant permissions.
+
+## Conversational desktop and revised plans
+
+Launch with `VEYL.cmd` or `python -m veyl.window`. The desktop conversation
+shows suggested replies for the current draft. Send or clear any typed text
+before using a shortcut. The CLI and desktop share the same session logic.
+
+- After copying and renaming a file, say **use the original** to select the source.
+  **Use the previous file** selects the last other recorded file. Changed or
+  inaccessible references are refused. Switching files clears the current draft
+  and implicit undo target. Use **undo list** for earlier actions.
+- While answering a question, **where is it** and **recent files** leave the
+  draft alone. Say **pause**, ask for **help**, then **resume**. One pending
+  draft or workflow can be paused. Its deadline keeps running. A new task
+  discards it. This does not interrupt a running tool.
+- During a pending copy or move plan, **actually copy it instead** or
+  **move it instead** keeps the file and destination for a new review.
+- Try **create a folder called School then copy essay.txt into it then rename it to lab**.
+  Before accepting, say **change step 3 to rename it to final**. VEYL rebuilds
+  the entire plan using local commands and checks the original inputs. Failed
+  revisions discard the plan. This applies to explicit sequences, excluding
+  automatically expanded group operations. Review before **accept workflow**.
+
+Run `python -m veyl.benchmark --installed` to test the configured baseline and
+installed small Qwen, Llama and Gemma tags on the same ten synthetic requests.
+It reports exact plans, errors and median latency for correct plans only.
+No model is downloaded or selected as the new default. For other tags use
+`python -m veyl.benchmark --models qwen2.5:3b qwen2.5:1.5b --summary`.

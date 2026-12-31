@@ -195,6 +195,35 @@ def comparison_summary(results):
     return "\n".join(lines)
 
 
+def installed_candidates():
+    """Compare only installed local tags. Never pull or switch a model."""
+    from .ollama_planner import _call_ollama, MODEL
+    response = _call_ollama("list", timeout_seconds=5)
+    rows = response.get("models", ()) if isinstance(response, dict) else response.models
+    available = set()
+    for row in rows:
+        name = row.get("model") if isinstance(row, dict) else row.model
+        if name and "cloud" not in name.casefold():
+            available.add(name)
+    targets = (MODEL, "qwen2.5:3b", "qwen2.5:1.5b", "qwen2.5:0.5b",
+               "llama3.2:1b", "gemma3:1b", "qwen3:0.6b", "qwen3:1.7b")
+    return [name for name in dict.fromkeys(targets) if name in available]
+
+
+def compare_installed():
+    try:
+        names = installed_candidates()
+    except Exception as exc:
+        return f"Ollama unavailable ({type(exc).__name__}). Check the local service and Python client."
+    if not names:
+        return "No supported local tags installed. Use --models to specify other installed tags."
+    results = [live_benchmark(name) for name in names]
+    message = comparison_summary(results)
+    if len(names) < 2:
+        message += "\nOnly one matching model installed. No comparison possible."
+    return message
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--files", type=int, default=600)
@@ -202,7 +231,13 @@ def main(argv=None):
     parser.add_argument("--live", action="store_true", help="Also call the local model on synthetic test prompts.")
     parser.add_argument("--models", nargs="+", help="Compare installed Ollama models on identical synthetic requests without executing them.")
     parser.add_argument("--summary", action="store_true", help="Print a short comparison with --models.")
+    parser.add_argument("--installed", action="store_true", help="Compare installed small models and the configured baseline.")
     args = parser.parse_args(argv)
+    if args.installed:
+        if args.models or args.live:
+            parser.error("Choose --installed, --models or --live.")
+        print(compare_installed())
+        return
     if args.summary and not args.models:
         parser.error("--summary requires --models")
     if args.models:

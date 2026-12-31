@@ -342,10 +342,14 @@ class Workflow:
     initial: tuple
     expires: float
     request_user: object = None
+    clauses: tuple = ()
+    workspace: object = None
 
     def preview(self):
         lines = ["Review this workflow. No changes have been made."]
         lines += [f"{i}. {step.describe()}" for i, step in enumerate(self.steps, 1)]
+        if self.clauses:
+            lines.append("To revise one step, say 'change step 2 to ...'.")
         return "\n".join(lines + ["Type 'accept workflow' to start, or 'cancel'. Routine file steps may run immediately after acceptance.",
                                   "VEYL stops at the first failure or cancellation. Writes are journaled locally for reviewed rollback; nothing is automatically undone."])
 
@@ -492,7 +496,8 @@ def offer_workflow(text, context, classify=None, *, policy=None, workspace=None)
                 raise PathDenied(f"Step {index}: {exc}\nRepeat the workflow using an exact filename or path.") from exc
             except Exception as exc:
                 raise PathDenied(f"Step {index}: {exc}") from exc
-        plan = Workflow(tuple(compiler.steps), tuple(compiler.initial.items()), monotonic() + REVIEW_SECONDS)
+        plan = Workflow(tuple(compiler.steps), tuple(compiler.initial.items()), monotonic() + REVIEW_SECONDS,
+                        clauses=clauses, workspace=compiler.workspace)
         context.file_choice = context.language_dialogue = None
         context.workflow = plan
         return plan.preview()
@@ -515,6 +520,28 @@ def handle_workflow(context, text):
     if monotonic() > plan.expires:
         context.workflow = None
         return "Workflow expired. Request it again."
+    revision = re.fullmatch(r"(?:actually[, ]+)?(?:change|replace|edit) step (\d{1,2}) (?:to|with) (.+)", text.strip(), re.I)
+    if revision:
+        from dataclasses import replace
+        context.workflow = None
+        index = int(revision[1]) - 1
+        if not plan.clauses or not 0 <= index < len(plan.clauses):
+            return "Cannot edit that step. Repeat the workflow. No changes made."
+        clauses = list(plan.clauses)
+        clauses[index] = revision[2]
+        rebuilt = " then ".join(clauses)
+        try:
+            if split_workflow(rebuilt) != tuple(clauses):
+                raise PathDenied("Specify exactly one replacement action.")
+            policy = AccessPolicy.load()
+            if any(snapshot(path, policy) != witness for path, witness in plan.initial):
+                raise PathDenied("Workflow inputs changed.")
+        except (ValueError, OSError, RuntimeError) as exc:
+            return f"Revision refused: {exc} No steps ran."
+        result = offer_workflow(rebuilt, context, policy=policy, workspace=plan.workspace)
+        if context.workflow:
+            context.workflow = replace(context.workflow, expires=plan.expires)
+        return result
     if command in {"yes", "y", "ok", "okay", "accept plan", "review workflow"}:
         return plan.preview()
     context.workflow = None

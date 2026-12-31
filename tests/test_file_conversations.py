@@ -244,3 +244,118 @@ class FileConversations(TestCase):
             self.say("accept plan")
             self.assertFalse((self.root / "Class" / path.name).exists())
             self.assertFalse((self.root / "Work" / path.name).exists())
+
+    def test_copy_origin_after_rename_and_previous(self):
+        source = self.put("essay.txt")
+        self.ctx.remember(source)
+        (self.root / "College").mkdir()
+        self.say("put a copy of it in College")
+        self.say("rename it to draft")
+        copy = self.ctx.resolve()
+        self.assertEqual(copy.name, "draft.txt")
+        self.assertIn(str(source), self.say("use the original"))
+        self.assertEqual(self.ctx.resolve(), source)
+        self.say("use the previous file")
+        self.assertEqual(self.ctx.resolve(), copy)
+
+    def test_changed_original_cannot_be_recalled(self):
+        source = self.put("essay.txt")
+        self.ctx.remember(source)
+        (self.root / "College").mkdir()
+        self.say("put a copy of it in College")
+        copy = self.ctx.resolve()
+        source.write_text("different contents")
+        self.assertIn("changed", self.say("use the original"))
+        self.assertEqual(self.ctx.resolve(), copy)
+
+    def test_pause_and_resume_creation(self):
+        from veyl.window import chat_actions
+        self.say("create a file called Homework")
+        self.assertIn(("PDF", "PDF"), chat_actions(self.ctx))
+        self.assertIn("Paused", self.say("hold on"))
+        self.assertIn(("Resume", "resume"), chat_actions(self.ctx))
+        self.say("help")
+        self.assertIn("Homework", self.say("resume"))
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.say("Word")
+        self.assertTrue((self.root / "Homework.docx").exists())
+
+    def test_read_only_aside_and_expiry(self):
+        self.ctx.remember(self.put("essay.txt"))
+        self.say("rename it")
+        self.assertIn("essay.txt", self.say("where is it"))
+        self.assertIn("essay.txt", self.say("recent files"))
+        self.assertIn("Paused", self.say("pause"))
+        with patch("veyl.session.monotonic", return_value=float("inf")):
+            self.assertIn("expired", self.say("resume"))
+        self.assertIsNone(self.ctx.language_dialogue)
+
+    def test_change_workflow_step_then_execute(self):
+        self.put("essay.txt")
+        self.say("create a folder called School then copy essay.txt into it then rename it to lab")
+        expiry = self.ctx.workflow.expires
+        review = self.say("change step 3 to rename it to final")
+        self.assertIn("final.txt", review)
+        self.assertEqual(self.ctx.workflow.expires, expiry)
+        self.assertFalse((self.root / "School").exists())
+        self.assertIn("3/3", self.say("accept workflow"))
+        self.assertTrue((self.root / "School" / "final.txt").exists())
+
+    def test_stale_workflow_cannot_be_revised(self):
+        source = self.put("essay.txt")
+        self.say("create a folder called School then copy essay.txt into it")
+        self.say("pause")
+        source.write_text("new data")
+        self.say("resume")
+        self.assertIn("changed", self.say("change step 1 to create a folder called Work"))
+        self.assertIsNone(self.ctx.workflow)
+        self.assertFalse((self.root / "School").exists())
+
+    def test_revision_rejects_extra_steps(self):
+        self.put("essay.txt")
+        self.say("create a folder called School then copy essay.txt into it")
+        self.assertIn("refused", self.say("change step 2 to copy essay.txt into it then rename it to bad"))
+        self.assertIsNone(self.ctx.workflow)
+        self.assertFalse((self.root / "School").exists())
+
+    def test_installed_benchmark_filters_remote_and_unrelated_tags(self):
+        from veyl import benchmark
+        tags = ["qwen2.5:3b", "qwen2.5:1.5b", "other:cloud", "other:7b"]
+        with patch("veyl.ollama_planner.MODEL", tags[0]), patch(
+                "veyl.ollama_planner._call_ollama", return_value={"models": [{"model": n} for n in tags]}):
+            self.assertEqual(benchmark.installed_candidates(), tags[:2])
+
+    def test_change_intent_preserves_folder_and_requires_review(self):
+        source = self.put("notes.txt")
+        self.ctx.remember(source)
+        (self.root / "Class").mkdir()
+        self.say("move it")
+        self.say("Class")
+        self.assertIn('copy it to "Class"', self.say("actually copy it instead"))
+        self.assertFalse((self.root / "Class" / source.name).exists())
+        self.say("accept plan")
+        self.assertTrue(source.exists())
+        self.assertTrue((self.root / "Class" / source.name).exists())
+
+    def test_desktop_chat_widgets(self):
+        import tkinter as tk
+        from veyl.window import VeylWindow
+        try:
+            root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(f"Tk display unavailable: {exc}")
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        app = VeylWindow(root)
+        app.context = self.ctx
+        self.say("create a file called Class")
+        app.refresh_actions()
+        labels = [b.cget("text") for b in app.actions.winfo_children()]
+        self.assertIn("Word", labels)
+        app.entry.insert(0, "draft in progress")
+        app.quick_reply("PDF")
+        self.assertEqual(app.entry.get(), "draft in progress")
+        self.assertFalse(app.job.busy)
+        app.append_result("You: test\n")
+        self.assertTrue(app.results.tag_ranges("you"))
+        self.assertTrue(app.results.tag_ranges("assistant"))

@@ -537,6 +537,10 @@ class Dialogue:
             return "Request cancelled.", True
         if monotonic() > self.expires:
             return "Request expired. Please repeat it.", True
+        switch = re.fullmatch(r"(?:actually[, ]+|no[, ]+|i meant )?(copy|move)(?: it| that)? instead[.!]?", value, re.I)
+        if switch and self.plan.intent in {"copy", "move"}:
+            self.plan = Interpretation(switch[1].casefold(), self.plan.slots)
+            return self.prompt(), False
         name_reply = NAME_REPLY.fullmatch(value)
         correction = re.fullmatch(
             r"(?:(?:no|nah|actually|wait|sorry|i meant)[, ]+)+(?:(?:change )?(?:the )?"

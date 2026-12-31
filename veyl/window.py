@@ -33,6 +33,25 @@ EXPLICIT_RECOVERY = re.compile(r"(restore|undo) ([0-9a-f]{32})", re.I)
 TERMINAL_RECOVERY = re.compile(r"(?:keep|unkeep) [0-9a-f]{32}|retention \d{1,3}|empty bin", re.I)
 
 
+def chat_actions(context):
+    if context.paused:
+        return [("Resume", "resume"), ("Cancel", "cancel")]
+    pending = [("Pause", "pause"), ("Cancel", "cancel")]
+    if context.workflow:
+        return [("Review steps", "review workflow"), ("Accept workflow", "accept workflow")] + pending
+    if context.creation_type:
+        return [(name, name) for name in ("PDF", "Word", "Excel", "TXT")] + pending
+    if context.language_dialogue:
+        plan = getattr(context.language_dialogue, "plan", None)
+        return ([("Accept plan", "accept plan")] if plan and not plan.missing else []) + pending
+    if context.file_choice:
+        return [("Cancel", "cancel")]
+    actions = [("Recent files", "recent files"), ("What next?", "what next")]
+    if context.copy_origin:
+        actions.append(("Use original", "use the original"))
+    return actions + [("Help", "help")]
+
+
 class VeylWindow:
     def __init__(self, root):
         self.root = root
@@ -47,29 +66,39 @@ class VeylWindow:
             executor=lambda name, args: execute_tool_call(name, args, request_user=self.confirm)
         )
         root.title("VEYL")
-        root.minsize(620, 430)
-        panel = ttk.Frame(root, padding=22)
+        root.minsize(720, 540)
+        root.geometry("850x700")
+        panel = ttk.Frame(root, padding=18)
         panel.pack(fill="both", expand=True)
-        ttk.Label(panel, text="VEYL", font=("Segoe UI", 24)).pack(anchor="w")
-        ttk.Label(panel, text=f"Workspace · {DEFAULT_WORKSPACE}", wraplength=570).pack(anchor="w", pady=(2, 16))
-        ttk.Label(panel, text="What would you like to do?").pack(anchor="w")
-        command_row = ttk.Frame(panel)
-        command_row.pack(fill="x", pady=(4, 7))
-        self.entry = ttk.Entry(command_row)
-        self.entry.pack(side="left", fill="x", expand=True)
-        self.entry.bind("<Return>", lambda _: self.submit())
-        self.entry.focus_set()
-        self.add_button(command_row, "Run", self.submit, padx=(8, 0))
-        self.status = ttk.Label(panel, text="Ready")
-        self.status.pack(anchor="w")
-        ttk.Label(panel, text="Type help for commands and examples.").pack(anchor="w")
+        header = ttk.Frame(panel)
+        header.pack(fill="x")
+        ttk.Label(header, text="VEYL", font=("Segoe UI", 20, "bold")).pack(side="left")
+        self.status = ttk.Label(header, text="Ready")
+        self.status.pack(side="right")
+        ttk.Label(panel, text=f"Workspace · {DEFAULT_WORKSPACE}", wraplength=660).pack(anchor="w", pady=(0, 10))
         results = ttk.Frame(panel)
-        results.pack(fill="both", expand=True, pady=(12, 14))
-        self.results = tk.Text(results, height=9, wrap="word", state="disabled", font=("Segoe UI", 10))
+        results.pack(fill="both", expand=True)
+        self.results = tk.Text(results, height=10, wrap="word", state="disabled", font=("Segoe UI", 11),
+                               background="#f6f8fc", foreground="#18283d", padx=18, pady=14,
+                               relief="flat", spacing2=3)
+        self.results.tag_configure("you", foreground="#2255ae", justify="right", lmargin1=80,
+                                   lmargin2=80, spacing1=10, spacing3=8, font=("Segoe UI", 11, "bold"))
+        self.results.tag_configure("assistant", rmargin=55, spacing1=3)
         scroll = ttk.Scrollbar(results, command=self.results.yview)
         self.results.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.results.pack(side="left", fill="both", expand=True)
+        self.actions = ttk.Frame(panel)
+        self.actions.pack(fill="x", pady=(8, 4))
+        command_row = ttk.Frame(panel)
+        command_row.pack(fill="x", pady=(4, 12))
+        self.entry = ttk.Entry(command_row, font=("Segoe UI", 12))
+        self.entry.pack(side="left", fill="x", expand=True, ipady=5)
+        self.entry.bind("<Return>", lambda _: self.submit())
+        self.entry.focus_set()
+        self.add_button(command_row, "Send", self.submit, padx=(8, 0))
+        self.append_result("What would you like to work on? Try “Create an assignment file” or “Find my PDFs”.\n\n")
+        self.refresh_actions()
         tools = ttk.Frame(panel)
         tools.pack(fill="x")
         for label, window, options in [
@@ -88,6 +117,22 @@ class VeylWindow:
         self.add_button(image_tools, "Resize Image", lambda: self.open_image_tool(True), padx=6)
         self.add_button(image_tools, "Compress PDF", self.compress)
         self.add_button(image_tools, "Convert File", self.convert, padx=6)
+
+    def refresh_actions(self):
+        for button in self.actions.winfo_children():
+            self.buttons.remove(button)
+            button.destroy()
+        for label, command in chat_actions(self.context):
+            self.add_button(self.actions, label, lambda value=command: self.quick_reply(value), padx=(0, 5))
+
+    def quick_reply(self, command):
+        if self.job.busy:
+            return
+        if self.entry.get().strip():
+            self.status.configure(text="Send or clear your draft first.")
+            return
+        self.entry.insert(0, command)
+        self.submit()
 
     def add_button(self, parent, label, action, **pack):
         button = ttk.Button(parent, text=label, command=action)
@@ -259,7 +304,9 @@ class VeylWindow:
 
     def append_result(self, text):
         self.results.configure(state="normal")
+        start = self.results.index("end-1c")
         self.results.insert("end", text)
+        self.results.tag_add("you" if text.startswith("You: ") else "assistant", start, "end-1c")
         self.results.configure(state="disabled")
         self.results.see("end")
 
@@ -270,6 +317,8 @@ class VeylWindow:
             button.configure(state=state)
         self.status.configure(text="Working — please wait or answer the confirmation dialog." if busy else "Ready")
         if not busy:
+            if hasattr(self, "actions"):
+                self.refresh_actions()
             self.entry.focus_set()
 
     def submit(self):
