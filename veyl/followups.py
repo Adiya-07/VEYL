@@ -70,7 +70,7 @@ def add_heading(context, item, title, request_user):
 
 
 def organize(context, folder_name, verb, topic, request_user, selection):
-    from .workflows import Compiler, Step, Workflow, REVIEW_SECONDS, MAX_STEPS
+    from .workflows import Compiler, Step, Workflow, REVIEW_SECONDS
     name = clean_name(folder_name)
     if not name:
         raise PathDenied("Specify one simple folder name.")
@@ -99,7 +99,7 @@ def organize(context, folder_name, verb, topic, request_user, selection):
                 if path.is_file():
                     files.append(path)
         files.sort(key=lambda p: p.name.casefold())
-    if not 1 <= len(files) <= MAX_STEPS - 2:
+    if not 1 <= len(files) <= 4:
         raise PathDenied("Need 1–4 matching files. Select results explicitly and use 'selected files'.")
     from .archives import MAX_BYTES, _parts
     if sum(path.stat().st_size for path in files) > MAX_BYTES:

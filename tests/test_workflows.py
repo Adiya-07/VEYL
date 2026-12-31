@@ -416,7 +416,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIsNone(split_workflow('rename "research and then review.txt" to final'))
         self.assertEqual(split_workflow('create a file called "research and then review.txt" then rename it to final'),
                          ('create a file called "research and then review.txt"', 'rename it to final'))
-        self.assertIn("two to six", self.route(" then ".join(["create a folder called B"] * 7)))
+        self.assertIn("two to twelve", self.route(" then ".join(["create a folder called B"] * 13)))
         self.executor.assert_not_called()
 
     def test_missing_parent_and_blocked_destination_preflight(self):

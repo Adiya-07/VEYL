@@ -462,3 +462,118 @@ class FileConversations(TestCase):
         self.planner.describe_goal.return_value = json.dumps({"steps": rows})
         self.assertIn("couldn't verify", self.say(request))
         self.assertIsNone(self.ctx.workflow)
+
+    def test_actual_count_drives_last_page_and_avoids_repeat_read(self):
+        review = self.say("create a PDF called Form with 3 blank pages then count pages in it then rotate the last page of it by 90 degrees save as done.pdf")
+        self.assertIn("the last page", review)
+        with patch("veyl.pdf_tools.pdf_page_count", side_effect=AssertionError("repeated inspection")):
+            self.assertIn("3/3", self.say("accept workflow"))
+        with (self.root / "done.pdf").open("rb") as f:
+            self.assertEqual([p.rotation for p in PdfReader(f).pages], [0, 0, 90])
+
+    def test_correct_page_and_rollback_single_step_continuation(self):
+        self.say("create a PDF called Form with 2 blank pages then rotate page 5 of it by 90 degrees save as done.pdf")
+        reply = self.say("accept workflow")
+        self.assertIn("has 2 page", reply)
+        self.assertNotIn("might have changed", reply)
+        source = self.root / "Form.pdf"
+        stamp = source.stat().st_mtime_ns
+        self.assertIn("doesn't work", self.say("9"))
+        self.assertIn("Only the remaining", self.say("last"))
+        self.assertFalse((self.root / "done.pdf").exists())
+        self.assertIn("1/1", self.say("accept workflow"))
+        self.assertEqual(stamp, source.stat().st_mtime_ns)
+        self.assertIn("confirm rollback", self.say("rollback last workflow"))
+        self.assertIn("1 change", self.say("confirm rollback"))
+        self.assertTrue(source.exists())
+        self.assertFalse((self.root / "done.pdf").exists())
+
+    def test_correct_range_and_block_stale_checkpoint(self):
+        self.say("create a PDF called Form with 2 blank pages then extract pages 1 to 5 from it save as subset.pdf")
+        self.assertIn("page range", self.say("accept workflow"))
+        self.assertIn("doesn't work", self.say("2-1"))
+        (self.root / "Form.pdf").write_bytes(b"changed")
+        self.assertIn("changed", self.say("1-2"))
+        self.assertIsNone(self.ctx.workflow)
+
+    def test_collision_redirects_downstream_checks_without_overwriting(self):
+        self.say("create a file called draft.txt then rename it to final")
+        taken = self.put("draft.txt")
+        self.assertIn("other filename", self.say("accept workflow"))
+        self.assertIn("doesn't work", self.say("../escape.txt"))
+        self.assertIn("doesn't work", self.say("wrong.pdf"))
+        self.assertIn("alternate.txt", self.say("alternate.txt"))
+        self.assertIn("2/2", self.say("accept workflow"))
+        self.assertTrue((self.root / "final.txt").exists())
+        self.assertEqual(taken.read_text(), "original")
+
+    def test_recover_read_failure_without_replaying_mutation(self):
+        original = self.ctx.executor
+        def transient(name, args):
+            if name == "pdf_page_count":
+                return {"error": "Read temporarily unavailable"}
+            return original(name, args)
+        self.ctx.executor = transient
+        self.say("create a PDF called Form then count pages in it")
+        self.assertIn("Retry the interrupted read", self.say("accept workflow"))
+        self.ctx.executor = original
+        self.assertIn("Only the remaining", self.say("retry"))
+        self.assertIn("1/1", self.say("accept workflow"))
+
+    def test_explicit_twelve_step_workflow_recovery(self):
+        self.assertIn("12. Create", self.say(" then ".join(f"create a file called note{i}.txt" for i in range(12))))
+        self.assertIn("12/12", self.say("accept workflow"))
+        self.assertIn("confirm rollback", self.say("rollback last workflow"))
+        self.assertIn("12 change", self.say("confirm rollback"))
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_choose_ambiguous_workflow_input_then_review(self):
+        self.put("essay.txt")
+        self.put("essay.pdf")
+        question = self.say("create a folder called School then copy essay into it")
+        self.assertIn("Choose a number", question)
+        self.assertIn("Choose a number", self.say("8"))
+        self.assertIn("Review", self.say("2"))
+        self.assertFalse((self.root / "School").exists())
+        self.assertIn("2/2", self.say("accept workflow"))
+        self.assertTrue((self.root / "School" / "essay.txt").exists())
+
+    def test_no_rebinding_changed_choice(self):
+        self.put("essay.txt")
+        pdf = self.put("essay.pdf")
+        self.say("create a folder called School then copy essay into it")
+        pdf.write_text("replaced")
+        self.assertIn("changed", self.say("1"))
+        self.assertIsNone(self.ctx.workflow)
+
+    def test_cancel_and_expire_repair(self):
+        for reply in ("cancel", "last"):
+            self.pdf()
+            self.say("count pages in test.pdf then rotate page 4 of it by 90 degrees save as result.pdf")
+            self.assertIn("has 2 page", self.say("accept workflow"))
+            if reply == "cancel":
+                self.assertIn("cancelled", self.say(reply))
+            else:
+                with patch("veyl.followups.monotonic", return_value=float("inf")):
+                    self.assertIn("expired", self.say(reply))
+            self.assertIsNone(self.ctx.workflow)
+            self.assertFalse((self.root / "result.pdf").exists())
+
+    def test_midflight_conflict_repairs_only_unfinished_outputs(self):
+        original = self.ctx.executor
+        calls = []
+        def concurrent_file(name, args):
+            calls.append(name)
+            result = original(name, args)
+            if name == "create_folder":
+                self.put("draft.txt")
+            return result
+        self.ctx.executor = concurrent_file
+        self.say("create a folder called Coursework then create a file called draft.txt then move it to Coursework")
+        self.assertIn("other filename", self.say("accept workflow"))
+        self.assertEqual(calls, ["create_folder"])
+        self.assertIn("Only the remaining", self.say("revised.txt"))
+        self.assertIn("2/2", self.say("accept workflow"))
+        self.assertEqual(calls, ["create_folder", "create_file", "move_file"])
+        self.assertEqual((self.root / "draft.txt").read_text(), "original")
+        self.assertTrue((self.root / "Coursework" / "revised.txt").exists())

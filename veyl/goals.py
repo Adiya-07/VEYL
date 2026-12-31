@@ -122,7 +122,7 @@ class FolderGoal:
                 clauses.append(f'create a file called "{name}" in "{self.folder}"')
             else:
                 clauses.append(f'{action} "{name}" to "{self.folder}"')
-        if len(clauses) > wf.MAX_STEPS:
+        if len(clauses) > 6:
             raise PathDenied("The plan exceeds six steps. Request fewer files.")
         for clause in clauses:
             builder.compile_clause(clause, model_allowed=False)
@@ -169,7 +169,7 @@ Return {} for unsupported requests. Allowed slot names by intent: """ + json.dum
     if type(response) is not str or len(response) > 8000:
         raise ValueError
     data = strict_json(response)
-    if type(data) is not dict or set(data) != {"steps"} or type(data["steps"]) is not list or not 2 <= len(data["steps"]) <= wf.MAX_STEPS:
+    if type(data) is not dict or set(data) != {"steps"} or type(data["steps"]) is not list or not 2 <= len(data["steps"]) <= 6:
         raise ValueError
     cursor, clauses = 0, []
     for row in data["steps"]:
@@ -249,7 +249,7 @@ def offer_goal(text, context, planner):
             folder, items = extract(body, planner)
         if folder:
             literal(folder)
-        if not 1 <= len(items) <= wf.MAX_STEPS or len({n.casefold() for n, _ in items}) != len(items):
+        if not 1 <= len(items) <= 6 or len({n.casefold() for n, _ in items}) != len(items):
             raise PathDenied("Specify one to six distinct file names.")
         fresh = bool(re.search(r"\bnew (folder|directory)\b", raw, re.I))
         return FolderGoal(folder, items, monotonic() + wf.REVIEW_SECONDS, fresh).review(context)

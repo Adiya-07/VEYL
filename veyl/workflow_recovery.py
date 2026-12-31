@@ -17,6 +17,7 @@ from .recovery import recoverable_delete
 from .state import STATE_DIR
 
 JOURNAL_ROOT = STATE_DIR / "workflows"
+MAX_STEPS = 12
 MAX_RECORD_BYTES = 128 * 1024
 HISTORY_LIMIT = 20
 REVIEW_SECONDS = 180
@@ -51,7 +52,7 @@ def _load(journal_id):
             or data.get("id") != journal_id
             or data.get("state") not in {"running", "completed", "stopped", "uncertain",
                                          "rolling_back", "blocked", "rolled_back"}
-            or not isinstance(data.get("steps"), list) or not 2 <= len(data["steps"]) <= 6
+            or not isinstance(data.get("steps"), list) or not 1 <= len(data["steps"]) <= MAX_STEPS
             or not isinstance(data.get("restored"), dict)
             or not isinstance(data.get("created_at"), str)):
         raise PathDenied("Invalid workflow journal.")
@@ -79,7 +80,7 @@ def _load(journal_id):
                         or not isinstance(record.get("source"), str)
                         or not _valid_fingerprint(record.get("source_fingerprint"))):
                     raise PathDenied("Invalid linked undo record.")
-    if (len(data["restored"]) > 6
+    if (len(data["restored"]) > MAX_STEPS
             or not all(_valid_fingerprint(value) for value in data["restored"].values())):
         raise PathDenied("Invalid restored-file identities.")
     return data
@@ -125,6 +126,7 @@ def _stable(fingerprint):
 
 class Journal:
     def __init__(self, steps):
+        self.stop_saved = False
         self.data = {
             "version": 1, "id": f"{time_ns():016x}{uuid.uuid4().hex[:16]}",
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -173,6 +175,7 @@ class Journal:
             entry["state"] = "planned"
         self.data["state"] = "uncertain" if entry["state"] == "pending" else "stopped"
         _save(self.data)
+        self.stop_saved = True
 
     def finish(self):
         self.data["state"] = "completed"

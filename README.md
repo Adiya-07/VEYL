@@ -614,7 +614,7 @@ not automatically persisted as selected files.
 
 ## Phase 3.5.2 — Reviewable multi-step workflows
 
-A single request can contain two to six ordered steps, separated by `then`,
+A single request can contain two to twelve ordered steps, separated by `then`,
 `and then`, `after that`, or `and` before another action. The local parser
 handles clear clauses without Ollama; less common supported clauses may use
 the existing grounded semantic interpreter. Review the **resolved paths and
@@ -627,10 +627,9 @@ accept workflow
 
 VEYL resolves each explicit filename or extensionless stem, simulates planned
 outputs and checks for collisions and missing dependencies before any write.
-A duplicate filename requires repeating the workflow with an exact name or
-path. The preview expires in three minutes. Cancel or enter a different request
+For ambiguous inputs, choose a numbered match when offered. Otherwise use an exact path. The preview expires in three minutes. Cancel or enter a different request
 to discard it. `accept workflow` starts the plan but **does not approve any
-individual writes**; each still requires the existing action confirmation.
+individual writes** that need separate approval. Routine changes may run immediately.
 
 Examples for disposable files in an approved workspace:
 
@@ -1139,3 +1138,34 @@ the supported workflow operations, then compiles it through the existing
 permission checks. Review actual sources, destinations and step order before
 accepting. Model interpretations may be wrong or incomplete. This planner
 does not support arbitrary applications, permission changes or deletion.
+
+## Adaptive workflow recovery
+
+Try this in a disposable workspace with no existing Form.pdf or turned.pdf.
+
+```text
+create a PDF called Form with 2 blank pages then count pages in it then rotate page 5 of it by 90 degrees save as turned.pdf
+accept workflow
+last
+accept workflow
+```
+
+The actual count triggers a question before the out-of-range edit starts.
+The second preview contains only unfinished work. You can also request
+`rotate the last page of it by 90 degrees save as turned.pdf` directly
+as a workflow step. For extraction, enter a valid range such as `1-2`.
+
+If a previously free output name becomes occupied before a supported write,
+VEYL can ask for a different filename in the same folder. Keep the file type.
+This covers new files, PDF outputs, archives and renames with unambiguous
+dependencies. An interrupted read can offer `retry`. Each correction must
+pass fresh access and identity checks and a new workflow review. Replies
+expire after three minutes and are held only in this session. Say `cancel`
+to leave completed work in place. An uncertain write, changed input or
+declined operation requires inspection and is never automatically repeated.
+
+A continuation gets its own journal if it writes files. To reverse both
+parts, review the continuation first, then use the earlier ID from
+`workflow history`. Explicit sequences accept up to 12 steps within the
+existing request length limit. Model-generated plans and folder goals
+remain limited to six steps, with up to four files for grouped ZIP workflows.
