@@ -1114,3 +1114,28 @@ installed small Qwen, Llama and Gemma tags on the same ten synthetic requests.
 It reports exact plans, errors and median latency for correct plans only.
 No model is downloaded or selected as the new default. For other tags use
 `python -m veyl.benchmark --models qwen2.5:3b qwen2.5:1.5b --summary`.
+
+## Planning from a goal
+
+Try these in the terminal or desktop. Use quotes around names with spaces.
+
+- `Set up a folder called Semester with blank notes.txt and blank marks.xlsx`
+- `Copy essay.txt and lab.pdf into a new folder called Submission`
+- `Prepare a folder with essay.txt and notes.docx`
+- `Create a PDF called form with 3 blank pages, rotate page 2 of it by 90 degrees save as turned.pdf, count pages in it`
+
+VEYL checks whether it needs to create the destination, asks for missing names
+and ambiguous file actions, and previews up to six steps. Explicitly requesting
+a new folder fails if it exists. Choose **Edit step** in a multi-step preview to
+load the original instruction into the composer. Send your edit to rebuild
+the preview. **Accept workflow** starts execution. A failure can leave completed
+steps in place. Use workflow history to review rollback options.
+
+The local parser handles the examples above. For indirect requests like
+`copy essay.txt into School and give it a new name final`, VEYL can ask Ollama
+for a structured proposal. You can also prefix an unfamiliar multi-action
+request with `plan`. VEYL checks each proposed action against your wording and
+the supported workflow operations, then compiles it through the existing
+permission checks. Review actual sources, destinations and step order before
+accepting. Model interpretations may be wrong or incomplete. This planner
+does not support arbitrary applications, permission changes or deletion.

@@ -42,6 +42,9 @@ def chat_actions(context):
     if context.creation_type:
         return [(name, name) for name in ("PDF", "Word", "Excel", "TXT")] + pending
     if context.language_dialogue:
+        choices = getattr(context.language_dialogue, "choices", ())
+        if choices:
+            return [(choice.title(), choice) for choice in choices] + pending
         plan = getattr(context.language_dialogue, "plan", None)
         return ([("Accept plan", "accept plan")] if plan and not plan.missing else []) + pending
     if context.file_choice:
@@ -66,62 +69,109 @@ class VeylWindow:
             executor=lambda name, args: execute_tool_call(name, args, request_user=self.confirm)
         )
         root.title("VEYL")
-        root.minsize(720, 540)
-        root.geometry("850x700")
-        panel = ttk.Frame(root, padding=18)
+        root.minsize(820, 580)
+        root.geometry("1040x720")
+        ink, accent, paper = "#18293d", "#126451", "#f3f6f8"
+        root.configure(bg=paper)
+        self.rail = rail = tk.Frame(root, bg=ink, width=206)
+        rail.pack(side="left", fill="y")
+        rail.pack_propagate(False)
+        tk.Label(rail, text="V E Y L", fg="#9ce5ce", bg=ink,
+                 font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=20, pady=(20, 18))
+        def section(title):
+            tk.Label(rail, text=title, fg="#99b1c9", bg=ink,
+                     font=("Segoe UI", 9, "bold")).pack(anchor="w", padx=20, pady=(14, 6))
+        def link(label, action):
+            button = tk.Button(rail, text=label, command=action, anchor="w", bg=ink, fg="#f0f5fa",
+                               activebackground="#2e4560", activeforeground="white", relief="flat",
+                               bd=0, padx=20, pady=4, font=("Segoe UI", 10), cursor="hand2")
+            button.pack(fill="x")
+            self.buttons.append(button)
+        section("WORKSPACE")
+        for title, command in [("Recent files", "recent files"), ("Workflow history", "workflow history"),
+                               ("Recycle bin", "recycle bin")]:
+            link(title, lambda value=command: self.quick_reply(value))
+        section("DOCUMENT TOOLS")
+        for label, window, options in [
+            ("Merge PDFs", MergeWindow, {}),
+            ("Split PDF", SplitWindow, {}),
+            ("Rearrange pages", PageEditorWindow, {}),
+            ("Add text", PageEditorWindow, {"add_text": True}),
+            ("Correct text", PageEditorWindow, {"correct_text": True}),
+        ]:
+            link(label, lambda factory=window, kwargs=options: factory(tk.Toplevel(root), **kwargs))
+        link("Photos to PDF", lambda: self.open_image_tool(False))
+        link("Resize image", lambda: self.open_image_tool(True))
+        link("Compress PDF", self.compress)
+        link("Convert file", self.convert)
+        panel = tk.Frame(root, bg=paper, padx=22, pady=18)
         panel.pack(fill="both", expand=True)
-        header = ttk.Frame(panel)
+        header = tk.Frame(panel, bg=paper)
         header.pack(fill="x")
-        ttk.Label(header, text="VEYL", font=("Segoe UI", 20, "bold")).pack(side="left")
-        self.status = ttk.Label(header, text="Ready")
+        tk.Label(header, text="Conversation", bg=paper, fg=ink,
+                 font=("Segoe UI", 17, "bold")).pack(side="left")
+        self.status = tk.Label(header, text="Ready", bg=paper, fg=accent, font=("Segoe UI", 10, "bold"))
         self.status.pack(side="right")
-        ttk.Label(panel, text=f"Workspace · {DEFAULT_WORKSPACE}", wraplength=660).pack(anchor="w", pady=(0, 10))
-        results = ttk.Frame(panel)
+        self.focus_label = tk.Label(panel, text=str(DEFAULT_WORKSPACE), bg=paper, fg="#50657a",
+                                    anchor="w", justify="left", font=("Segoe UI", 10))
+        self.focus_label.pack(fill="x", pady=(3, 14))
+        panel.bind("<Configure>", lambda e: self.focus_label.configure(wraplength=max(250, e.width - 48)))
+        results = tk.Frame(panel, bg="white", highlightthickness=1, highlightbackground="#d9e2ea")
         results.pack(fill="both", expand=True)
-        self.results = tk.Text(results, height=10, wrap="word", state="disabled", font=("Segoe UI", 11),
-                               background="#f6f8fc", foreground="#18283d", padx=18, pady=14,
-                               relief="flat", spacing2=3)
-        self.results.tag_configure("you", foreground="#2255ae", justify="right", lmargin1=80,
-                                   lmargin2=80, spacing1=10, spacing3=8, font=("Segoe UI", 11, "bold"))
-        self.results.tag_configure("assistant", rmargin=55, spacing1=3)
+        self.results = tk.Text(results, height=8, width=30, wrap="word", state="disabled",
+                               font=("Segoe UI", 11), bg="white", fg=ink, padx=20, pady=16,
+                               relief="flat", spacing2=4, selectbackground="#b3d7ef", selectforeground=ink)
+        self.results.tag_configure("you", foreground=accent, justify="right", lmargin1=65,
+                                   lmargin2=65, spacing1=12, spacing3=10, font=("Segoe UI", 11, "bold"))
+        self.results.tag_configure("assistant", rmargin=30, spacing1=3)
+        self.results.tag_configure("step", background="#eaf6f1", foreground="#134d42",
+                                   lmargin1=8, lmargin2=28, spacing1=6, spacing3=6)
         scroll = ttk.Scrollbar(results, command=self.results.yview)
         self.results.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.results.pack(side="left", fill="both", expand=True)
-        self.actions = ttk.Frame(panel)
-        self.actions.pack(fill="x", pady=(8, 4))
-        command_row = ttk.Frame(panel)
-        command_row.pack(fill="x", pady=(4, 12))
-        self.entry = ttk.Entry(command_row, font=("Segoe UI", 12))
-        self.entry.pack(side="left", fill="x", expand=True, ipady=5)
+        self.actions = tk.Frame(panel, bg=paper)
+        self.actions.pack(fill="x", pady=(10, 8))
+        command_row = tk.Frame(panel, bg="white", highlightthickness=1, highlightbackground="#becdd9")
+        command_row.pack(fill="x")
+        self.entry = tk.Entry(command_row, font=("Segoe UI", 12), relief="flat", width=18,
+                              bg="white", fg=ink, insertbackground=accent)
+        self.entry.pack(side="left", fill="x", expand=True, padx=14, ipady=8)
         self.entry.bind("<Return>", lambda _: self.submit())
         self.entry.focus_set()
-        self.add_button(command_row, "Send", self.submit, padx=(8, 0))
-        self.append_result("What would you like to work on? Try “Create an assignment file” or “Find my PDFs”.\n\n")
+        send = tk.Button(command_row, text="Send", bg=accent, fg="white", relief="flat",
+                         font=("Segoe UI", 10, "bold"), activebackground="#084638",
+                         activeforeground="white", command=self.submit, padx=18, pady=6, cursor="hand2")
+        send.pack(side="right", padx=6, pady=6)
+        self.buttons.append(send)
+        self.append_result("What would you like to work on?\n\n"
+                           "Try “Set up a folder called Semester with blank notes.txt and blank marks.xlsx”.\n\n")
         self.refresh_actions()
-        tools = ttk.Frame(panel)
-        tools.pack(fill="x")
-        for label, window, options in [
-            ("Merge PDFs", MergeWindow, {}),
-            ("Split PDF", SplitWindow, {}),
-            ("Rearrange Pages", PageEditorWindow, {}),
-            ("Add Text", PageEditorWindow, {"add_text": True}),
-            ("Correct Text", PageEditorWindow, {"correct_text": True}),
-        ]:
-            self.add_button(tools, label,
-                            lambda factory=window, kwargs=options: factory(tk.Toplevel(root), **kwargs),
-                            padx=(0, 6))
-        image_tools = ttk.Frame(panel)
-        image_tools.pack(fill="x", pady=(8, 0))
-        self.add_button(image_tools, "Photos to PDF", lambda: self.open_image_tool(False))
-        self.add_button(image_tools, "Resize Image", lambda: self.open_image_tool(True), padx=6)
-        self.add_button(image_tools, "Compress PDF", self.compress)
-        self.add_button(image_tools, "Convert File", self.convert, padx=6)
+
+    def revise_step(self):
+        plan = self.context.workflow
+        if self.job.busy or not plan or not plan.clauses:
+            return
+        if self.entry.get().strip():
+            self.status.configure(text="Send or clear your draft first.")
+            return
+        number = simpledialog.askinteger("Edit plan", "Which step?", parent=self.root,
+                                         minvalue=1, maxvalue=len(plan.clauses))
+        if number:
+            prefix = f"change step {number} to "
+            self.entry.insert(0, prefix + plan.clauses[number - 1])
+            self.entry.selection_range(len(prefix), "end")
+            self.entry.focus_set()
 
     def refresh_actions(self):
         for button in self.actions.winfo_children():
             self.buttons.remove(button)
             button.destroy()
+        plan = self.context.workflow
+        label = f"Review  ·  {len(plan.steps)} step(s)" if plan else str(self.context.path or DEFAULT_WORKSPACE)
+        self.focus_label.configure(text=label)
+        if plan and plan.clauses:
+            self.add_button(self.actions, "Edit step", self.revise_step, padx=(0, 5))
         for label, command in chat_actions(self.context):
             self.add_button(self.actions, label, lambda value=command: self.quick_reply(value), padx=(0, 5))
 
@@ -135,7 +185,7 @@ class VeylWindow:
         self.submit()
 
     def add_button(self, parent, label, action, **pack):
-        button = ttk.Button(parent, text=label, command=action)
+        button = ttk.Button(parent, text=label, width=len(label) + 2, command=action)
         button.pack(side="left", **pack)
         self.buttons.append(button)
 
@@ -307,6 +357,11 @@ class VeylWindow:
         start = self.results.index("end-1c")
         self.results.insert("end", text)
         self.results.tag_add("you" if text.startswith("You: ") else "assistant", start, "end-1c")
+        if text.startswith("Review this workflow"):
+            for offset, line in enumerate(text.splitlines()):
+                if re.match(r"^\d+\. ", line):
+                    pos = f"{start} + {offset} lines"
+                    self.results.tag_add("step", pos, pos + " lineend")
         self.results.configure(state="disabled")
         self.results.see("end")
 
@@ -315,7 +370,7 @@ class VeylWindow:
         self.entry.configure(state=state)
         for button in self.buttons:
             button.configure(state=state)
-        self.status.configure(text="Working — please wait or answer the confirmation dialog." if busy else "Ready")
+        self.status.configure(text="Working…" if busy else "Ready")
         if not busy:
             if hasattr(self, "actions"):
                 self.refresh_actions()

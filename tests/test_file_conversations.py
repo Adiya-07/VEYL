@@ -359,3 +359,106 @@ class FileConversations(TestCase):
         app.append_result("You: test\n")
         self.assertTrue(app.results.tag_ranges("you"))
         self.assertTrue(app.results.tag_ranges("assistant"))
+        app.entry.delete(0, "end")
+        self.say("cancel")
+        review = self.say("set up a folder called Study with blank draft.txt")
+        app.append_result(review + "\n")
+        app.refresh_actions()
+        self.assertTrue(app.results.tag_ranges("step"))
+        with patch("veyl.window.simpledialog.askinteger", return_value=2):
+            app.revise_step()
+        self.assertIn("change step 2 to", app.entry.get())
+        self.assertFalse((self.root / "Study").exists())
+
+    def test_goal_assembles_real_documents_and_checks_dependencies(self):
+        from openpyxl import load_workbook
+        review = self.say("set up a folder called Semester with blank notes.txt and blank marks.xlsx")
+        self.assertIn("3. Create", review)
+        folder = self.root / "Semester"
+        self.assertFalse(folder.exists())
+        self.assertIn("3/3", self.say("accept workflow"))
+        self.assertTrue((folder / "notes.txt").is_file())
+        book = load_workbook(folder / "marks.xlsx")
+        self.assertTrue(book.sheetnames)
+        book.close()
+
+    def test_goal_clarifies_each_file_and_preserves_original(self):
+        source = self.put("essay.txt")
+        self.assertIn("destination folder", self.say("set up a folder with essay.txt and draft.docx"))
+        self.assertIn("essay.txt", self.say("Course"))
+        self.assertIn("draft.docx", self.say("copy"))
+        self.assertIn("Review", self.say("blank"))
+        self.assertFalse((self.root / "Course").exists())
+        self.assertIn("3/3", self.say("accept workflow"))
+        self.assertEqual(source.read_bytes(), (self.root / "Course" / source.name).read_bytes())
+
+    def test_goal_existing_folder_and_stale_source(self):
+        folder = self.root / "Study"
+        folder.mkdir()
+        self.put("a.txt")
+        source = self.put("b.txt")
+        review = self.say("move a.txt and b.txt into folder Study")
+        self.assertIn("2. Move", review)
+        self.assertNotIn("Create folder", review)
+        source.write_text("changed after preview")
+        self.assertIn("stopped before step 1", self.say("accept workflow"))
+        self.assertFalse(list(folder.iterdir()))
+
+    def test_goal_refuses_collisions_bulk_and_unsafe_requests(self):
+        self.put("a.txt")
+        for phrase in ("copy a.txt and a.txt into a new folder called Backup",
+                       "prepare a folder called Lab with blank ../x.txt",
+                       "plan delete a.txt in folder Lab",
+                       "create a folder named Lab with " + ", ".join(f"blank f{i}.txt" for i in range(6))):
+            self.say(phrase)
+            self.assertIsNone(self.ctx.workflow)
+        self.assertFalse((self.root / "Lab").exists())
+
+    def test_goal_model_cannot_supply_commands_or_rename_inputs(self):
+        import json
+        self.put("a.txt")
+        request = "plan a spare of a.txt inside the Projects folder"
+        for name, action, folder in [("secret.txt", "copy", "Projects"), ("a.txt", "move", "Projects"),
+                                     ("a.txt", "copy", "Invented"), ("a.txt", "delete", "Projects")]:
+            self.planner.describe_goal.return_value = json.dumps(
+                {"folder": folder, "items": [{"name": name, "action": action}]})
+            self.assertIn("couldn't verify", self.say(request))
+            self.assertIsNone(self.ctx.workflow)
+        self.planner.describe_goal.return_value = json.dumps(
+            {"folder": "Projects", "items": [{"name": "a.txt", "action": "copy"}]})
+        self.assertIn("2. Copy", self.say(request))
+        self.assertFalse((self.root / "Projects").exists())
+        self.say("cancel")
+
+    def test_order_dependencies_and_pdf_steps(self):
+        review = self.say("copy essay.txt into it after create a folder called School")
+        self.assertIn("File not found", review)
+        self.put("essay.txt")
+        review = self.say("copy essay.txt into it after create a folder called School")
+        self.assertIn("1. Create folder", review)
+        self.assertIn("2. Copy", review)
+        self.say("cancel")
+        review = self.say("create a PDF called form with 3 blank pages, rotate page 2 of it by 90 degrees save as turned.pdf, count pages in it")
+        self.assertIn("Review", review)
+        self.assertIn("3/3", self.say("accept workflow"))
+        self.assertTrue((self.root / "turned.pdf").exists())
+
+    def test_model_decomposition_checks_complete_request(self):
+        import json
+        self.put("essay.txt")
+        (self.root / "School").mkdir()
+        rows = [{"phrase": "copy essay.txt into School", "intent": "copy", "evidence": "copy",
+                 "slots": {"source": "essay.txt", "folder": "School"}},
+                {"phrase": "give it a new name final", "intent": "rename", "evidence": "name",
+                 "slots": {"source": "it", "name": "final"}}]
+        self.planner.describe_goal.return_value = json.dumps({"steps": rows})
+        request = "plan copy essay.txt into School and give it a new name final"
+        self.assertIn("Review", self.say(request.removeprefix("plan ")))
+        self.assertFalse((self.root / "School" / "essay.txt").exists())
+        self.say("cancel")
+        self.assertIn("couldn't verify", self.say(request + " for someone else"))
+        self.assertIsNone(self.ctx.workflow)
+        rows[1]["slots"]["name"] = "invented"
+        self.planner.describe_goal.return_value = json.dumps({"steps": rows})
+        self.assertIn("couldn't verify", self.say(request))
+        self.assertIsNone(self.ctx.workflow)

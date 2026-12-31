@@ -232,6 +232,9 @@ class Compiler:
         text = request_body(clause)
         if not text or unsafe_request(clause) or is_negated(clause):
             raise PathDenied("Specify one explicit supported action per step.")
+        count = re.fullmatch(r"count (?:the )?pages (?:in|of) (.+)", text, re.I)
+        if count:
+            text = "how many pages are in " + count[1]
         m = PDF_CREATE.fullmatch(text)
         if m:
             name = _unquote(m["name"])

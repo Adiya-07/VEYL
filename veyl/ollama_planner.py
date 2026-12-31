@@ -146,6 +146,10 @@ class OllamaPlanner:
     def clear_understanding_cache(self):
         self._understanding_cache.clear()
 
+    def describe_goal(self, text, prompt):
+        """Return an untrusted description for the folder planner."""
+        return self._classify(text, prompt)
+
     def understand(self, text):
         from .understanding import decode, fallback_allowed, model_prompt
         if not fallback_allowed(text):

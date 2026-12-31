@@ -26,6 +26,7 @@ class Followup:
     question: str
     finish: Callable[[str], str]
     expires: float
+    choices: tuple = ()
 
     def prompt(self):
         return self.question
@@ -37,6 +38,8 @@ class Followup:
         if is_negated(text) or text.casefold().strip(" .!?") in {"no", "never mind", "nevermind"}:
             return "Request cancelled."
         value = text.strip()
+        if self.choices and value.casefold().strip(" .!") in self.choices:
+            return self.finish(value)
         match = NAME_REPLY.fullmatch(value)
         if match:
             value = match[1]

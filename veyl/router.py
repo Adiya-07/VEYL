@@ -92,6 +92,11 @@ def _route_request(text, *, planner, context, apps, window_session, read_command
                     return reply
             except (ValueError, OSError, RuntimeError) as exc:
                 return f"Request refused: {exc}"
+        if allow_model and context is not None:
+            from .goals import offer_goal
+            goal = offer_goal(text, context, planner)
+            if goal is not None:
+                return goal
         workflow = offer_workflow(text, context, planner.understand if allow_model else None)
         if workflow is not None:
             return workflow
