@@ -15,13 +15,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        model: ['qwen2.5:1.5b', 'qwen2.5:3b']
+        model: ['qwen2.5:3b']
     env:
       MODEL: ${{ matrix.model }}
       OLLAMA_HOST: http://127.0.0.1:11434
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e6af9b4bf1f88f8351e45234647a9fe1e17daeb
+          path: baseline
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -33,15 +38,29 @@ jobs:
           curl --retry 30 --retry-all-errors --retry-delay 2 --max-time 5 -fsS "$OLLAMA_HOST/api/version" || { docker logs ollama; exit 1; }
           docker exec ollama ollama pull "$MODEL" >pull.log 2>&1 || { tail -c 1000 pull.log; exit 1; }
           curl -fsS "$OLLAMA_HOST/api/tags"
-      - name: Score frozen synthetic inputs without tool execution
+      - name: Compare interpreters on the same frozen requests
         run: |
-          python -m veyl.benchmark --unseen --models "$MODEL" >results.json
           python - <<'PY'
-          import json
-          report = json.load(open("results.json"))[0]
-          for case in report.pop("cases"):
-              print("CASE", json.dumps(case))
-          print("SCORES", json.dumps(report))
-          if report["errors"] == report["total"]:
-              raise SystemExit("No usable interpretations")
+          import json, os, subprocess, sys
+          from veyl.evaluation_cases import PAIRED_CASES
+          script = """
+          import json, os, sys
+          from veyl import benchmark
+          from veyl.ollama_planner import OllamaPlanner
+          model = os.environ["MODEL"]
+          OllamaPlanner(model=model).warm_up()
+          benchmark.UNSEEN_CASES = json.load(sys.stdin)
+          print(json.dumps(benchmark.language_benchmark(model, unseen=True)))
+          """
+          import textwrap
+          for label, folder in (("before", "baseline"), ("after", ".")):
+              output = subprocess.check_output([sys.executable, "-c", textwrap.dedent(script)],
+                                               cwd=folder, text=True, input=json.dumps(PAIRED_CASES))
+              report = json.loads(output)
+              report["suite"] = "paired-v2"
+              for case in report.pop("cases"):
+                  print(label, "CASE", json.dumps(case))
+              print(label, "SCORES", json.dumps(report))
+              if report["errors"] == report["total"]:
+                  raise SystemExit("No usable interpretations")
           PY

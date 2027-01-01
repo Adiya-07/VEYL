@@ -536,6 +536,7 @@ class SessionContext:
                 self.language_dialogue = None
                 if accepted and reply is None:
                     try:
+                        dialogue.verify_reference(self)
                         previous = self.undo_id
                         result = dialogue.dispatch(dialogue.plan.command())
                         if (dialogue.corrected and self.undo_id and previous != self.undo_id

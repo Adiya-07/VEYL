@@ -1307,3 +1307,22 @@ evidence, or a validator might reject a reasonable interpretation.
 `unwanted_proposals` counts statements that passed validation as actions.
 The benchmark never executes those proposals. Timing includes local inference
 and validation, and may include loading the model on the first request.
+
+### Intent and argument verification
+
+For single file requests the local model can return only the action for
+copy, move, rename, locate, convert, compress, create_file and create_folder.
+VEYL binds literal arguments from the request and checks them against the
+operation's schema before review. A missing source or destination prompts
+a question. References remain symbolic in the cache. Model proposals using
+the current file are checked against session state at review and acceptance.
+Other operations still use the full evidence and slot schema. Permissions,
+deletion confirmation and the existing execution checks remain in force.
+
+Run `python -m veyl.benchmark --paired --models qwen2.5:3b` for the current
+interpreter on paired-v2. The language evaluation workflow runs the previous
+interpreter at 9e6af9b and the new one with the same Qwen model and cases.
+Compare `intent_matches` and `correct` for the new path. The old raw slot
+metric does not credit arguments intentionally omitted by an intent-only
+model. The evaluation checks symbolic references without opening user files.
+Session tests separately check stale and missing references.
