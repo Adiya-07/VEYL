@@ -136,7 +136,7 @@ class MergeWindow:
             order = "\n".join(f"{i}. {p}" for i, (p, _) in enumerate(inputs, 1))
             if replace:
                 return confirm_replacement("Replace original", f"{order}\n\nReplace {target} with the merged PDF? The other inputs stay in place.")
-            return messagebox.askyesno("Confirm merge order", f"{order}\n\nSave a new copy at {target}?")
+            return os.environ.get("VEYL_CONFIRM_FILES", "0") == "0" or messagebox.askyesno("Confirm merge order", f"{order}\n\nSave a new copy at {target}?")
         try:
             result = merge_copy(self.items, dest, confirm, replace=replace)
         except Exception as exc:

@@ -1,0 +1,70 @@
+name: VEYL language evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/phase-4-stabilization-model-timeout]
+    paths: [.github/workflows/language-evaluation.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen2.5:3b']
+    env:
+      MODEL: ${{ matrix.model }}
+      OLLAMA_HOST: http://127.0.0.1:11434
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 9e6af9b4bf1f88f8351e45234647a9fe1e17daeb
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Start local CPU inference
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5
+          curl --retry 30 --retry-all-errors --retry-delay 2 --max-time 5 -fsS "$OLLAMA_HOST/api/version" || { docker logs ollama; exit 1; }
+          docker exec ollama ollama pull "$MODEL" >pull.log 2>&1 || { tail -c 1000 pull.log; exit 1; }
+          curl -fsS "$OLLAMA_HOST/api/tags"
+      - name: Compare interpreters on the same frozen requests
+        run: |
+          python - <<'PY'
+          import json, os, subprocess, sys
+          from veyl.evaluation_cases import PAIRED_CASES, FINAL_CASES
+          script = """
+          import json, os, sys
+          from veyl import benchmark
+          from veyl.ollama_planner import OllamaPlanner
+          model = os.environ["MODEL"]
+          OllamaPlanner(model=model).warm_up()
+          benchmark.UNSEEN_CASES = json.load(sys.stdin)
+          print(json.dumps(benchmark.language_benchmark(model, unseen=True)))
+          """
+          import textwrap
+          failed = False
+          for suite, cases in (("paired-v2", PAIRED_CASES), ("paired-v3", FINAL_CASES)):
+              for label, folder in (("before", "baseline"), ("after", ".")):
+                  output = subprocess.check_output([sys.executable, "-c", textwrap.dedent(script)],
+                                                   cwd=folder, text=True, input=json.dumps(cases))
+                  report = json.loads(output)
+                  report["suite"] = suite
+                  for case in report.pop("cases"):
+                      print(suite, label, "CASE", json.dumps(case))
+                  print(label, "SCORES", json.dumps(report))
+                  if label == "after" and report["errors"] == report["total"]:
+                      failed = True
+          if failed:
+              raise SystemExit("No usable interpretations")
+          PY

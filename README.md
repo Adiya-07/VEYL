@@ -1,5 +1,17 @@
 # VEYL — Local AI Desktop Assistant
 
+**File changes in the terminal and desktop app run immediately inside permitted folders.**
+This includes creating, copying, moving, renaming, converting, archiving and exporting edits.
+Edits default to separate copies. Existing targets remain protected. Deletion, replacing
+originals, access changes and sensitive reads still require approval. Model proposals
+and workflows still require review. To restore routine prompts before starting VEYL,
+run `$env:VEYL_CONFIRM_FILES = "1"` in PowerShell. Embedded library calls retain
+explicit approval by default. Older examples showing a routine confirmation describe
+this opt-in mode.
+
+Ask `Can you access my Downloads?` to check the configured rules for the standard
+home folder without changing them. This does not verify OS permissions or redirected folders.
+
 Phase 4.4 | Native Windows accessibility control inspection — development candidate
 
 Latest published release: [v0.1.0 — Foundation Release](https://github.com/Adiya-07/VEYL/releases/tag/v0.1.0)
@@ -33,7 +45,7 @@ The model proposes an intent, not arbitrary executable code. Python validates th
 - Search and list accessible files and directories.
 - Create empty files and folders; rename, move and copy files.
 - Recoverable file deletion with configurable retention.
-- Persistent access rules, protected paths and explicit write confirmations.
+- Persistent access rules, protected paths and risk-based confirmations.
 - Deterministic fast path for simple requests and structured local AI inference for informal language.
 - One verified file reference or a bounded selection of up to 100 search results in session memory.
 - File location queries and undo of supported file operations.
@@ -107,7 +119,26 @@ recycle bin
 
 Grounded conversational commands run entirely in Python, even when Ollama is unavailable. Other supported formulations may use the local model; unsupported requests are clarified. The CLI reports elapsed time, which may include user confirmation and model loading.
 
-Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension; extensionless files require explicit wording such as `create a file called notes in backup`. The common executor still validates the target and requests confirmation.
+Explicit empty-file creation in an existing named folder can use `create test.txt in backup`, or `yo create test.txt in nexus_test folder` when that is the configured workspace. The deterministic parser accepts the current workspace name, a simple direct child name, or an absolute folder path (quote spaces). It does not search for or guess folders. Shorthand creation requires a filename with an extension. When a standalone command such as `create a file called notes` or `create a file called notes in backup` does not specify an extension, VEYL asks for TXT, PDF (one blank page), DOCX (blank Word document), XLSX (blank Excel workbook), ZIP (empty archive), or an intentionally extensionless empty file. Reply with the type or cancel; the choice expires after three minutes, and a new request abandons it. Selecting a type is not approval: the common executor still checks the final path and requests fresh confirmation. Explicit extensions (such as `notes.pdf`) bypass the type choice. Workflows still show literal planned filenames in their review; specify the extension in a multi-step request.
+
+### Command help and valid blank documents
+
+Type `help` or `what can you do?` in either frontend to see topics.
+For example, `help files`, `help pdf`, `help conversion`, `help recovery`,
+`help permissions`, `help apps`, `help screen`, `help workflows`, and
+`help memory`. Conversion help lists the actual registered format pairs.
+Help never invokes the model or executes an operation. It cancels pending
+choices or plans but preserves the verified current file reference.
+
+Requests such as `create a Word document called report`, `create an Excel
+spreadsheet called budget`, `make a ZIP archive called empty`, and
+`create a text file called notes in Backup` resolve an explicit type
+and filename without AI. Conflicting extensions are refused rather than
+silently replaced. Creating DOCX, XLSX or ZIP produces a genuine,
+reopened-and-verified blank file, not a zero-byte placeholder. Known
+unsupported binary formats, such as PNG, MP4 and PPTX, refuse creation
+before approvals. Other ordinary extensions still create empty files;
+this does not imply their application format is valid.
 
 ## Conversational command understanding
 
@@ -115,9 +146,9 @@ Common conversational commands use a deterministic local parser before the gener
 
 | Request | Behavior |
 | --- | --- |
-| `yo change demo.txt name to study.txt pls` | Rename the exact file (with confirmation). |
-| `could you put that file into backup real quick` | Move the verified current file (with confirmation). |
-| `bro make a copy of demo.txt in backup` | Copy the exact file (with confirmation). |
+| `yo change demo.txt name to study.txt pls` | Rename the exact file inside approved folders. |
+| `could you put that file into backup real quick` | Move the verified current file inside approved folders. |
+| `bro make a copy of demo.txt in backup` | Copy the exact file inside approved folders. |
 | `get rid of demo.txt` | Move the file to recovery only after the destructive confirmation. |
 | `show me all PDFs` | Search the approved workspace for PDF files, ignoring extension case. |
 | `where is "my notes.txt"?` | Find an exact filename and remember it only if there is one verified match. |
@@ -430,6 +461,7 @@ Longer retention can reduce repeat load delays but keeps model memory occupied.
 | `VEYL_OLLAMA_CONTEXT` | `4096` | 4096–8192 tokens; larger context costs memory |
 | `VEYL_OLLAMA_THREADS` | Ollama default | 1–64, only tune after measurement |
 | `VEYL_OLLAMA_PROMPT` | `compact` | `full` for previous prompt |
+| `VEYL_OLLAMA_TIMEOUT` | `180` seconds | 15–600 seconds per HTTP inactivity period |
 
 Invalid values use defaults with a warning in performance status.
 Example PowerShell setting for a lower-residency session:
@@ -582,7 +614,7 @@ not automatically persisted as selected files.
 
 ## Phase 3.5.2 — Reviewable multi-step workflows
 
-A single request can contain two to six ordered steps, separated by `then`,
+A single request can contain two to twelve ordered steps, separated by `then`,
 `and then`, `after that`, or `and` before another action. The local parser
 handles clear clauses without Ollama; less common supported clauses may use
 the existing grounded semantic interpreter. Review the **resolved paths and
@@ -595,10 +627,9 @@ accept workflow
 
 VEYL resolves each explicit filename or extensionless stem, simulates planned
 outputs and checks for collisions and missing dependencies before any write.
-A duplicate filename requires repeating the workflow with an exact name or
-path. The preview expires in three minutes. Cancel or enter a different request
+For ambiguous inputs, choose a numbered match when offered. Otherwise use an exact path. The preview expires in three minutes. Cancel or enter a different request
 to discard it. `accept workflow` starts the plan but **does not approve any
-individual writes**; each still requires the existing action confirmation.
+individual writes** that need separate approval. Routine changes may run immediately.
 
 Examples for disposable files in an approved workspace:
 
@@ -683,7 +714,7 @@ Use a disposable, unencrypted PDF in the approved workspace:
 - `remove page 3 from report.pdf`
 - `extract pages 1 to 4 from report.pdf save as extract.pdf`
 
-Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits require approval and save a new copy by default. Explicit PDF replacement requires separate destructive confirmation and a verified sibling backup. Successful exports and verified replacements become the active file reference (`it`). A source that changes while choosing how to save or during confirmation is refused.
+Page numbers are one-based; ranges are inclusive; rotation is clockwise. Outputs default to sibling files with _rotated, _removed or _extracted suffixes. A bare explicit output name resolves in the workspace. Edits save a new copy by default. Explicit PDF replacement requires separate destructive confirmation and a verified sibling backup. Successful exports and verified replacements become the active file reference (`it`). A source that changes while choosing how to save or during confirmation is refused.
 
 The first pypdf engine limits files to 100 MiB and 10000 pages, not resource isolation. Encrypted PDFs and PDFs with AcroForm or Perms entries are refused for editing. Page-level exports may lose document-level metadata, bookmarks, attachments and signatures. Validation checks page count, dimensions and rotation, not rendering fidelity. No general editing undo journal or arbitrary PDF-language inference. Use trusted disposable PDFs.
 
@@ -696,6 +727,13 @@ Use a clean virtual environment; upgrade these pins deliberately and run
 both CI jobs before accepting an update. Windows-only COM remains
 conditional. This is a version constraint set, not a hash-verified
 package lock or a pin for the external Ollama server, model, or Poppler.
+
+Model requests, explicit warm-up and benchmark model-status queries use a
+finite HTTP inactivity timeout (default 180 seconds, connection up to 5
+seconds). A stalled model fails cleanly without authorizing an operation.
+This is not a hard wall-clock limit or an instruction to stop Ollama's
+server-side computation. Explicit local commands continue working if the
+model is unavailable.
 
 ### Desktop responsiveness and bounded reads
 
@@ -724,9 +762,29 @@ Directory listing and recursive file search refuse requests exceeding
 20,000 visited entries or 2,000 matches. They never return a truncated set
 as a complete selection. Narrow the location or pattern and retry.
 
+### Everyday command variations and conversion feedback
+
+`permission`, `permissions`, `show me permissions`, and `check permission`
+are read-only aliases in the CLI and desktop. Permission edits are not
+inferred from these aliases.
+
+If you previously created an empty extensionless file, `convert notes to a
+pdf file` can create a valid one-page blank PDF beside it after approval.
+The original file is retained. VEYL does not guess the type of a nonempty
+extensionless file; instead it explains the missing format. For unsupported
+known source/target pairs, it lists the available target formats. Nonempty
+plain-text to PDF remains unsupported.
+
 ## Access control
 
 The default workspace is ~/veyl_test for fresh installations; upgraded installations may retain ~/nexus_test. The CLI displays the active workspace. All other paths are denied unless explicitly approved.
+
+Ask `Can you access Demo?` to check the rules without changing anything.
+In the terminal, `I give you access to Demo` asks for read-only or read-write
+access and previews the full target. Bare names refer to the active workspace.
+An optional workspace prefix such as `nexus_test\Demo` is accepted there.
+Downloads, Documents, Desktop and Pictures are home-folder shortcuts.
+Use an absolute path for other locations. Grants require an existing target.
 
 Direct permission commands:
 
@@ -738,7 +796,9 @@ Direct permission commands:
 
 Changes require typing CONFIRM. Blocked and read-only rules override more permissive rules. The model cannot change permissions. Protected system locations, application state and the source repository are excluded. Links, junctions and hard-linked files are refused.
 
-Read-only operations run automatically. Forward writes require y/N confirmation; deletion requires typing delete_file. Destinations are checked again after confirmation. Copy, move and rename use no-replace publication; cross-volume moves are refused.
+Type `what next?` to see suggestions for the current file or pending draft.
+Suggestions never run commands automatically. Routine file changes run directly
+in approved folders by default. Deletion requires typing `delete_file`. Destinations are checked again after confirmation. Copy, move and rename use no-replace publication; cross-volume moves are refused.
 
 ## Recovery and undo
 
@@ -888,3 +948,391 @@ close that app
 - PDF replacement saves a verified sibling file named `veyl-backup-...-original.pdf`. These backups are not automatically restored or deleted. Keep separate backups of important files.
 - App control is Windows-only, using four built-in application names and explicitly approved registered executables. Windows may hand off a launch to another process; VEYL will not force-kill or close an unowned process. A close request is not proof that the app closed.
 - Model-assisted routing covers selected intents; other operations use constrained language patterns. Live Qwen quality, GUI responsiveness and Windows application behavior need manual verification. Use this build as a preview, not a production-grade sandbox.
+
+## Experimental intent lab (Phase 4.4 stabilization)
+
+The intent lab is a **read-only classification experiment**, separate from VEYL's
+normal CLI/GUI and security pipeline. It compares the existing core regex parser
+with a candidate retrieval layer for nine common file/folder intents. It never
+looks up a user file, dispatches a tool, or approves an action. It does not
+classify all VEYL features, infer file arguments, or solve conversational context
+yet. Unsupported, uncertain, and restricted requests abstain; a candidate is
+not an instruction to execute. The synthetic held-out benchmark reports correct
+intent labels, wrong labels, missed/abstained requests, unwanted candidates on
+negative examples, and median/p95 classification time. It is not end-to-end
+VEYL or user accuracy and similarity scores are not calibrated probabilities.
+
+To try it on Windows, create a separate optional environment so the normal VEYL
+dependencies are untouched:
+
+```powershell
+python -m venv .venv-intent
+.\.venv-intent\Scripts\python.exe -m pip install scikit-learn
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --interactive
+```
+
+Try phrases that normally fail in VEYL; type `quit` to finish. Add `--details`
+to the benchmark to see individual cases. The lexical backend uses word and
+character TF-IDF similarity and requires no model download.
+
+The optional [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
+backend uses CPU sentence embeddings. The following setup deliberately installs
+the optional dependency and downloads the model (requires internet and additional
+disk space); the lab itself only accepts a local model directory:
+
+```powershell
+.\.venv-intent\Scripts\python.exe -m pip install sentence-transformers
+.\.venv-intent\Scripts\python.exe -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu', trust_remote_code=False).save_pretrained('.veyl-models/all-MiniLM-L6-v2')"
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --backend minilm --model-dir .veyl-models/all-MiniLM-L6-v2
+.\.venv-intent\Scripts\python.exe -m veyl.intent_lab --backend minilm --model-dir .veyl-models/all-MiniLM-L6-v2 --interactive
+```
+
+Compare both backends on the same held-out cases and additional real-world
+phrases before changing the live router. Provisional retrieval thresholds are
+not a release gate. No candidate is used to authorize or execute anything, even
+if the similarity score is high. The MiniLM adapter can be tested without
+weights, but actual model loading and inference require the downloaded model.
+
+## Conversation and optional live semantic suggestions
+
+The CLI and desktop router handle incomplete rename, copy, move and convert
+requests locally. Try "yo i need an assignment file", "Word and call it Lab",
+"rename it", "call it Draft", "actually call it Final", then "accept plan".
+A missing file reference requires a name. Cancel with "never mind". Changes
+apply only to pending requests. Completed operations are never silently redone.
+
+While VEYL is asking for a file type, you can correct the pending name.
+For example, try `create a file called first`, then `no name it - AI assignment`,
+then `Word`. The original folder and three-minute expiry still apply.
+A small typo in a creation word can start a clarification. VEYL preserves
+the spelling of the filename, including an equals sign. Quote titles with
+words such as "and". A new command can replace the draft.
+
+For optional CPU MiniLM suggestions use the same Python as VEYL, from the repo root:
+
+```powershell
+python -m pip install -r requirements-semantic.txt
+python -m veyl.minilm_cpu --download
+python -m veyl.main
+```
+
+The explicit download fetches a quantized Xenova/all-MiniLM-L6-v2 encoder and
+tokenizer from Hugging Face. Only use trusted model files. Inference stays
+local. Type `semantic status` to check the active classifier. In auto mode the
+router looks under .veyl-models/all-MiniLM-L6-v2 or VEYL_MINILM_DIR. It also
+accepts an existing SentenceTransformers directory with that package installed.
+If MiniLM is missing, a standard-library word/character similarity classifier
+runs without any download or extra Python packages. When both are available,
+either can suggest an action; disagreements ask the user which action was meant.
+Neither can change permissions or silently execute an inferred action.
+Set VEYL_SEMANTIC to fast, minilm, lexical (optional scikit-learn), or off to
+choose one backend or disable suggestions. Restart after changing the setting.
+
+Explicit commands run first. For unfamiliar requests the candidate layer can
+suggest a reviewed rename, copy, move, locate, blank file, folder or directory
+listing. For example, try `I'd like an extra copy of "Assignment 2.pdf" in "College Work"`,
+`can you stash report.pdf under Class`, or `I need another version of it in Work`
+after a successful file operation. It preserves quoted names and uses verified
+session references; literal paths are still checked by the existing executor.
+Low confidence or unsupported operations fall back to clarification or Ollama.
+Review the displayed arguments. Similarity is not understanding of unrestricted
+language, and both models can be wrong.
+
+Compare the new local candidate layer against the regex baseline:
+
+```powershell
+python -m veyl.intent_lab --backend fast
+python -m veyl.intent_lab --backend fast --fresh --details
+```
+
+The original benchmark is a development set; `--fresh` runs a separate set
+written after the initial classifier and thresholds were chosen. These are
+synthetic classification tests, not full task-execution or Ollama speed tests.
+
+Compare installed Ollama models without executing any file tasks:
+
+```powershell
+python -m veyl.benchmark --models qwen2.5:3b qwen2.5:1.5b --summary
+```
+
+This uses ten synthetic requests per model, including two informal file requests.
+The summary shows median latency for correct plans. Omit `--summary` for exact intent and
+argument matches, errors, first-request timings and repeat cache hits. It
+doesn't pull models or switch the configured default. First calls may include
+model loading. Compare successful plans and errors alongside latency.
+
+### File conversations and reviewed batches
+
+- With a current file, try `put a copy of it in Backup`, `move the copy to College`,
+  then `undo the move`. A named undo only applies to the latest verified operation.
+  Use `undo list` for earlier records.
+- `Find that assignment I created yesterday` uses filesystem creation dates.
+  It cannot prove authorship. Files with unknown creation dates are skipped
+  and counted. Use `modified yesterday` if creation dates are unavailable.
+- With a PDF selected, say `add a heading to that PDF` and supply one line.
+  The copy has a 40-point band above the first page. Existing files are never
+  overwritten. Use the visual editor for rotated or cropped first pages.
+  The same WinAnsi font and line length limits as Add Text apply.
+- `Create a folder, move my assignments there and zip it` asks for a name.
+  Review the exact files, then type `accept workflow` or `cancel`.
+  Only top-level workspace filenames containing the word assignment or
+  assignments are matched. To choose specific files, select discovery results
+  first and say `create a folder called Class, copy selected files there and zip it`.
+  The ZIP contains only the listed files, beside the new folder.
+  Batches support 1–4 files (six total steps), up to 128 MiB of input.
+  A failure stops execution. Review `rollback last workflow` to reverse verified steps.
+
+Optional semantic suggestions use extra examples when a file reference can be
+verified. Inferred plans still require review. No model can grant permissions.
+
+## Conversational desktop and revised plans
+
+Launch with `VEYL.cmd` or `python -m veyl.window`. The desktop conversation
+shows suggested replies for the current draft. Send or clear any typed text
+before using a shortcut. The CLI and desktop share the same session logic.
+
+- After copying and renaming a file, say **use the original** to select the source.
+  **Use the previous file** selects the last other recorded file. Changed or
+  inaccessible references are refused. Switching files clears the current draft
+  and implicit undo target. Use **undo list** for earlier actions.
+- While answering a question, **where is it** and **recent files** leave the
+  draft alone. Say **pause**, ask for **help**, then **resume**. One pending
+  draft or workflow can be paused. Its deadline keeps running. A new task
+  discards it. This does not interrupt a running tool.
+- During a pending copy or move plan, **actually copy it instead** or
+  **move it instead** keeps the file and destination for a new review.
+- Try **create a folder called School then copy essay.txt into it then rename it to lab**.
+  Before accepting, say **change step 3 to rename it to final**. VEYL rebuilds
+  the entire plan using local commands and checks the original inputs. Failed
+  revisions discard the plan. This applies to explicit sequences, excluding
+  automatically expanded group operations. Review before **accept workflow**.
+
+Run `python -m veyl.benchmark --installed` to test the configured baseline and
+installed small Qwen, Llama and Gemma tags on the same ten synthetic requests.
+It reports exact plans, errors and median latency for correct plans only.
+No model is downloaded or selected as the new default. For other tags use
+`python -m veyl.benchmark --models qwen2.5:3b qwen2.5:1.5b --summary`.
+
+## Planning from a goal
+
+Try these in the terminal or desktop. Use quotes around names with spaces.
+
+- `Set up a folder called Semester with blank notes.txt and blank marks.xlsx`
+- `Copy essay.txt and lab.pdf into a new folder called Submission`
+- `Prepare a folder with essay.txt and notes.docx`
+- `Create a PDF called form with 3 blank pages, rotate page 2 of it by 90 degrees save as turned.pdf, count pages in it`
+
+VEYL checks whether it needs to create the destination, asks for missing names
+and ambiguous file actions, and previews up to six steps. Explicitly requesting
+a new folder fails if it exists. Choose **Edit step** in a multi-step preview to
+load the original instruction into the composer. Send your edit to rebuild
+the preview. **Accept workflow** starts execution. A failure can leave completed
+steps in place. Use workflow history to review rollback options.
+
+The local parser handles the examples above. For indirect requests like
+`copy essay.txt into School and give it a new name final`, VEYL can ask Ollama
+for a structured proposal. You can also prefix an unfamiliar multi-action
+request with `plan`. VEYL checks each proposed action against your wording and
+the supported workflow operations, then compiles it through the existing
+permission checks. Review actual sources, destinations and step order before
+accepting. Model interpretations may be wrong or incomplete. This planner
+does not support arbitrary applications, permission changes or deletion.
+
+## Adaptive workflow recovery
+
+Try this in a disposable workspace with no existing Form.pdf or turned.pdf.
+
+```text
+create a PDF called Form with 2 blank pages then count pages in it then rotate page 5 of it by 90 degrees save as turned.pdf
+accept workflow
+last
+accept workflow
+```
+
+The actual count triggers a question before the out-of-range edit starts.
+The second preview contains only unfinished work. You can also request
+`rotate the last page of it by 90 degrees save as turned.pdf` directly
+as a workflow step. For extraction, enter a valid range such as `1-2`.
+
+If a previously free output name becomes occupied before a supported write,
+VEYL can ask for a different filename in the same folder. Keep the file type.
+This covers new files, PDF outputs, archives and renames with unambiguous
+dependencies. An interrupted read can offer `retry`. Each correction must
+pass fresh access and identity checks and a new workflow review. Replies
+expire after three minutes and are held only in this session. Say `cancel`
+to leave completed work in place. An uncertain write, changed input or
+declined operation requires inspection and is never automatically repeated.
+
+A continuation gets its own journal if it writes files. To reverse both
+parts, review the continuation first, then use the earlier ID from
+`workflow history`. Explicit sequences accept up to 12 steps within the
+existing request length limit. Structured model sequences also accept up to 12 validated steps. Folder layouts
+are limited to six steps, with up to four files for grouped ZIP workflows.
+
+## Goal-based file organization
+
+Try `ensure School contains notes.txt and essay.docx`. VEYL checks the
+permitted workspace and prepares a review based on what exists.
+
+* An existing file with the requested name in School satisfies a presence
+  request regardless of contents. VEYL leaves it untouched.
+* A unique exact match elsewhere is proposed as a copy, preserving the
+  original. Multiple matches require a numbered choice.
+* If no exact source exists, choose **blank** explicitly or cancel. A new
+  file cannot recover the contents of an unavailable original.
+* Missing directories appear before the file actions. If all files are
+  present, no workflow needs to run.
+
+Use `goal status` to recheck the last workflow in this session. The final
+audit compares file metadata and directory identities against verified
+results, checks that consumed paths are absent, and accounts for later
+moves or renames. It cannot verify the meaning of document contents.
+This check runs on demand and after execution. It does not monitor files
+in the background. `clear context` discards the report.
+
+Use `replan goal` after a completed presence request to review missing
+items again. A changed file, changed source or revoked permission can
+prevent repair. VEYL never replays an uncertain write. The repair workflow
+needs its own acceptance and has its own recovery history.
+
+Indirect folder requests may use the local Ollama model to identify the
+desired layout. Directory listings are not sent with the request. The
+model can propose an outcome, while local code selects supported actions
+and applies access checks. Review the actual paths before accepting.
+
+## Testing language understanding locally
+
+Run `python -m veyl.benchmark --reasoning` in the VS Code terminal with Ollama
+running. It checks installed small models and the configured baseline. To
+compare specific installed tags, use
+`python -m veyl.benchmark --reasoning --models qwen2.5:1.5b qwen2.5:3b`.
+Nothing is downloaded or executed from the responses. Seven synthetic cases
+test layout extraction, a missing destination, ordered references, app order
+and refusal. Each case makes one model call. The JSON report includes elapsed
+milliseconds, correctness, errors and median latency for correct answers.
+These are small smoke tests. Startup and model loading can affect a single run.
+Use the separate `--installed` benchmark for single-operation requests.
+
+Optional PowerShell settings for two locally installed models follow.
+
+```powershell
+$env:VEYL_FAST_MODEL = "qwen2.5:1.5b"
+$env:VEYL_REASONING_MODEL = "qwen2.5:3b"
+python -m veyl.main
+```
+
+Use `model routing` to see the configured tags. With neither override,
+both use VEYL_MODEL. Routing uses local cues such as request length,
+references, active selections during fallback and multi-step goals.
+It does not send selection data or history to choose a model. Fast local
+commands still skip inference. Model choices are manual until you have
+measured accuracy and latency on your hardware.
+
+## Keeping a task across restarts
+
+Try the following in VEYL with an existing essay.txt in the workspace.
+
+```text
+memory on
+ensure School contains essay.txt
+accept workflow
+remember task school
+```
+
+Skip acceptance if everything is already present. In a new session, use
+`list tasks` and `recall task school`. VEYL checks current permissions and
+plans any missing work for review. A task records the desired folder and
+filenames only. Any existing regular file with the desired name satisfies
+that presence requirement, even if its contents have changed. No approvals,
+file contents, prompts or pending operations are restored. Up to 32 named
+tasks can be stored. Use `forget task school` to remove one, or `memory off`
+to erase all task and file memory and disable tracking.
+
+When you change a pending transfer with `actually copy it instead` or
+`move it instead`, a successful accepted transfer influences the order
+of future ambiguous choices. This preference lasts until `clear context`,
+memory clearing or exit. VEYL still asks which operation you want.
+
+On Windows, try `open Notepad and Calculator` or
+`I need Calculator and Notepad ready for class`. Direct lists use local
+parsing. Indirect requests require a matching model proposal. Review the
+order before replying `accept apps`. Existing app approvals still apply.
+VEYL checks all launch targets again and stops on cancellation or failure.
+Earlier apps may stay open. This supports launching two to six named apps,
+without typing into their windows or transferring data between them.
+
+## Measuring conversational accuracy
+
+Run the local conversation tests from the project root.
+
+```powershell
+python -m unittest discover -s tests -p test_language_replay.py -v
+```
+
+These 32 scripted conversations include earlier user-reported failures and
+new variants. They use temporary workspaces, temporary access rules, the fast
+classifier and the real local file tools. The tests check resulting paths,
+blank PDF page counts, referents, cancellation, transfer and undo results,
+and permission state. A fallback to Ollama fails a local case. These cases
+are regression checks used during development. Their pass rate does not
+estimate accuracy on new users' requests.
+
+With Ollama running, compare installed models on 16 separate synthetic
+single-turn requests. This evaluates the model interpreter directly, so
+local shortcuts cannot inflate the model score.
+
+```powershell
+python -m veyl.benchmark --language
+```
+
+To pin specific installed models, append `--models qwen2.5:1.5b qwen2.5:3b`.
+The JSON includes each phrase, the expected and decoded arguments, failures
+and the median time for correct responses. An incomplete request must leave
+the missing argument empty. A statement needs an explicit clarification
+response. Timeouts and malformed responses count as failures. No proposed
+action runs. The separate `--reasoning` suite evaluates multi-step goals.
+
+### Frozen language evaluation
+
+Run `python -m veyl.benchmark --unseen --models qwen2.5:3b` with that tag
+installed. The 16 synthetic cases in unseen-v1 cover eight complete requests,
+four incomplete requests and four statements. Keep them out of prompts and
+training data. A rerun after tuning on failures is a regression check.
+
+`raw_matches` checks the predicted intent and nonempty literal arguments.
+`correct` additionally requires VEYL to validate the proposal. Inspect the
+reason on rejected matches. The model might have invented supporting
+evidence, or a validator might reject a reasonable interpretation.
+`unwanted_proposals` counts statements that passed validation as actions.
+The benchmark never executes those proposals. Timing includes local inference
+and validation, and may include loading the model on the first request.
+
+### Intent and argument verification
+
+For single file requests the local model can return only the action for
+copy, move, rename, locate, convert, compress, create_file and create_folder.
+VEYL binds literal arguments from the request and checks them against the
+operation's schema before review. A missing source or destination prompts
+a question. References remain symbolic in the cache. Model proposals using
+the current file are checked against session state at review and acceptance.
+Other operations still use the full evidence and slot schema. Permissions,
+deletion confirmation and the existing execution checks remain in force.
+
+Run `python -m veyl.benchmark --paired --models qwen2.5:3b` for the current
+interpreter on paired-v2. The language evaluation workflow runs the previous
+interpreter at 9e6af9b and the new one with the same Qwen model and cases.
+Compare `intent_matches` and `correct` for the new path. The old raw slot
+metric does not credit arguments intentionally omitted by an intent-only
+model. The evaluation checks symbolic references without opening user files.
+Session tests separately check stale and missing references.
+
+The first classification call now requests a JSON schema containing only
+the intent. For operations outside the eight local binders, a second call
+is restricted to that operation's arguments and may decline. A different
+action is rejected. This requires Ollama structured output support.
+
+The workflow also runs paired-v3, a second 16-case set frozen after the
+initial paired-v2 format failure. The two sets are scored separately.
+The previous interpreter runs first. Scores measure single-turn interpretation
+and validation, excluding execution, application availability and GUI routing.

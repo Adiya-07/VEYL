@@ -318,6 +318,9 @@ def prepare_paths(name, args, policy):
         result["path"] = str(p)
     elif name in {"create_file", "pdf_create"}:
         p = policy.check(args["path"], write=True)
+        if name == "create_file":
+            from .blank_files import check_creation_format
+            check_creation_format(p)
         _new_target(p)
         _directory(p.parent)
         result["path"] = str(p)

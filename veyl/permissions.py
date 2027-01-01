@@ -12,6 +12,39 @@ function, and this layer decides what happens next.
 
 from dataclasses import dataclass
 from enum import Enum
+from contextvars import ContextVar
+from functools import wraps
+import os
+
+
+# Direct language requests in trusted frontends only. Library calls keep
+# explicit approval by default. This flag never comes from planner arguments.
+_interactive_files = ContextVar("interactive_files", default=False)
+ROUTINE_FILES = frozenset({
+    "create_file", "create_folder", "copy_file", "rename_file", "move_file",
+    "convert_file", "create_zip", "extract_zip",
+    "pdf_heading", "pdf_create", "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert",
+    "pdf_merge", "pdf_compress", "pdf_rearrange", "pdf_split",
+    "image_resize", "image_rotate", "image_flip", "image_crop", "image_compress",
+    "media_trim", "media_compress", "media_audio",
+})
+
+
+def interactive_files(fn):
+    """Scope the frontend preference to the current command or CLI session."""
+    @wraps(fn)
+    def run(*args, **kwargs):
+        token = _interactive_files.set(os.environ.get("VEYL_CONFIRM_FILES", "0") == "0")
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _interactive_files.reset(token)
+    return run
+
+
+def routine_files_enabled():
+    return _interactive_files.get()
+
 
 
 class RiskTier(Enum):
@@ -70,6 +103,8 @@ def confirm(action_name: str, args: dict, tier: RiskTier, *, request_user=None) 
             print(f"[auto] {plan}")
         return True
     if tier == RiskTier.REVERSIBLE_WRITE:
+        if routine_files_enabled() and action_name in ROUTINE_FILES:
+            return True
         request = ConfirmationRequest(action_name, tier, plan, "", "Proceed? [y/N]: ")
     elif tier == RiskTier.SENSITIVE_READ:
         if action_name == "inspect_controls":

@@ -1,4 +1,5 @@
 """Photos to PDF and proportional image resizing."""
+import os
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -123,13 +124,13 @@ class ImageWindow:
         try:
             folders = DirectoryGuard.for_files(*(item[0] for item in self.items), target)
             if self.resize:
-                if not messagebox.askyesno("Confirm resize", f"Resize to {width} pixels wide?\nSave to {target}?", parent=self.root):
+                if os.environ.get("VEYL_CONFIRM_FILES", "0") != "0" and not messagebox.askyesno("Confirm resize", f"Resize to {width} pixels wide?\nSave to {target}?", parent=self.root):
                     return
                 folders.check()
                 result = resize_image(self.items[0], target, width)
             else:
                 order = "\n".join(f"{i}. {item[0]}" for i, item in enumerate(self.items, 1))
-                if not messagebox.askyesno("Confirm photo order", f"{order}\n\nSave to {target}?", parent=self.root):
+                if os.environ.get("VEYL_CONFIRM_FILES", "0") != "0" and not messagebox.askyesno("Confirm photo order", f"{order}\n\nSave to {target}?", parent=self.root):
                     return
                 folders.check()
                 result = photos_to_pdf(self.items, target)

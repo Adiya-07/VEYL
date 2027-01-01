@@ -19,6 +19,7 @@ Setup:
 """
 
 import os
+import re
 from collections import OrderedDict
 from time import monotonic, perf_counter
 import platform
@@ -51,27 +52,46 @@ plain-language summary of what happened.
 """
 
 
-def _chat(**kwargs):
-    """Import the optional model client only when a request actually needs it."""
+def _call_ollama(method, *, timeout_seconds=180, **kwargs):
+    """Lazy client with finite connect/read/write/pool inactivity timeouts."""
     try:
         import ollama
+        import httpx
     except ImportError as exc:
         raise RuntimeError("Ollama client unavailable. Install requirements or use an explicit local command.") from exc
-    return ollama.chat(**kwargs)
+    try:
+        timeout = httpx.Timeout(timeout_seconds, connect=min(5.0, timeout_seconds))
+        with ollama.Client(timeout=timeout) as client:
+            return getattr(client, method)(**kwargs)
+    except httpx.TimeoutException as exc:
+        raise TimeoutError(f"Ollama did not respond within the configured timeout ({timeout_seconds}s). "
+                           "Check the Ollama server or try an explicit local command.") from exc
+
+
+def _chat(**kwargs):
+    return _call_ollama("chat", **kwargs)
 
 
 def _generate(**kwargs):
-    """Load the model on explicit request, never on application startup."""
-    try:
-        import ollama
-    except ImportError as exc:
-        raise RuntimeError("Ollama client unavailable. Install requirements.") from exc
-    return ollama.generate(**kwargs)
+    return _call_ollama("generate", **kwargs)
+
+
+def model_status(*, timeout_seconds=180):
+    """Bound the explicit benchmark's model-residency query as well."""
+    return _call_ollama("ps", timeout_seconds=timeout_seconds)
+
+
+def local_tag(name):
+    if name and ("cloud" in name.casefold() or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,127}", name)):
+        raise ValueError("Use a local Ollama tag.")
+    return name or None
 
 
 class OllamaPlanner:
     def __init__(self, model: str | None = None, *, settings=None):
         self.model = model or MODEL
+        self.fast = None if model else local_tag(os.getenv("VEYL_FAST_MODEL"))
+        self.reasoning = None if model else local_tag(os.getenv("VEYL_REASONING_MODEL"))
         self.settings = ModelSettings.load() if settings is None else settings
         self.performance = PerformanceStats()
         self._tools = None
@@ -86,7 +106,7 @@ class OllamaPlanner:
     def _measure(self, call, *, warmup=False, **kwargs):
         start = perf_counter()
         try:
-            response = call(**kwargs)
+            response = call(timeout_seconds=self.settings.timeout_seconds, **kwargs)
         except Exception:
             self.performance.model_result(perf_counter() - start, warmup=warmup, error=True)
             raise
@@ -135,13 +155,22 @@ class OllamaPlanner:
     def clear_understanding_cache(self):
         self._understanding_cache.clear()
 
-    def understand(self, text):
+    def select_model(self, text, *, goal=False):
+        complex_request = (goal or len(text.split()) > 14 or
+                           re.search(r"\b(it|those|them|that|there|previous|instead|actually|except|then|and|after|before|also)\b", text, re.I))
+        return (self.reasoning if complex_request else self.fast) or self.model
+
+    def describe_goal(self, text, prompt):
+        """Return an untrusted description for the folder planner."""
+        return self._classify(text, prompt, prediction_limit=1600, goal=True)
+
+    def understand(self, text, *, contextual=False):
         from .understanding import decode, fallback_allowed, model_prompt
         if not fallback_allowed(text):
             raise ValueError("Unsupported or ambiguous request.")
         # Cache only the exact, grounded interpretation. Never cache a
         # resolved path, confirmation, tool result, or incomplete dialogue.
-        key = (self.model, self.settings, text)
+        key = (self.select_model(text, goal=contextual), self.settings, text)
         cached = self._understanding_cache.pop(key, None)
         if cached is not None and monotonic() <= cached[0]:
             try:
@@ -153,7 +182,22 @@ class OllamaPlanner:
             except (ValueError, RuntimeError, OSError):
                 pass
         self.performance.cache_misses += 1
-        raw = self._classify(text, model_prompt(self.settings.compact_prompt))
+        from .argument_binding import LOCAL
+        from .nlu import strict_json
+        from .understanding import INTENT_SCHEMA, OPERATIONS, argument_prompt
+        raw = self._classify(text, model_prompt(self.settings.compact_prompt), goal=contextual,
+                             schema=INTENT_SCHEMA)
+        try:
+            decision = strict_json(raw)
+        except (TypeError, ValueError):
+            return raw
+        if isinstance(decision, dict) and set(decision) == {"intent"}:
+            intent = decision["intent"]
+            if isinstance(intent, str) and intent in OPERATIONS and intent not in LOCAL:
+                raw = self._classify(text, argument_prompt(intent), goal=contextual)
+                proposal = strict_json(raw)
+                if not isinstance(proposal, dict) or proposal.get("intent") not in (intent, "clarify"):
+                    raise ValueError("The argument extractor changed the action.")
         try:
             interpretation = decode(raw, text)
             if interpretation is not None and not interpretation.missing:
@@ -167,11 +211,11 @@ class OllamaPlanner:
     def classify(self, text):
         return self._classify(text, PROMPT)
 
-    def _classify(self, text, prompt):
+    def _classify(self, text, prompt, *, prediction_limit=350, goal=False, schema=None):
         response = self._measure(
-            _chat, model=self.model,
+            _chat, model=self.select_model(text, goal=goal),
             messages=[{"role": "system", "content": prompt}, {"role": "user", "content": text}],
-            format="json", options=self.settings.options(prediction_limit=350),
+            format=schema or "json", options=self.settings.options(prediction_limit=prediction_limit),
             keep_alive=self.settings.keep_alive)
         return response["message"]["content"]
 

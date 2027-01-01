@@ -205,7 +205,7 @@ def _collect(sources):
     return tuple(records), tuple(directories)
 
 
-def create_zip(sources, destination, *, request_user=None):
+def create_zip(sources, destination, *, request_user=None, verify_inputs=None):
     sources = tuple(sources)
     if not sources:
         raise PathDenied("Select at least one source.")
@@ -213,6 +213,8 @@ def create_zip(sources, destination, *, request_user=None):
     if target.suffix.lower() != ".zip":
         raise PathDenied("Choose a .zip output filename.")
     records, directories = _collect(sources)
+    if verify_inputs:
+        verify_inputs()
     if any(target == p or p in target.parents for p, _ in directories):
         raise PathDenied("Save outside the selected folder.")
     folders = DirectoryGuard.capture(target.parent, *(p.parent for p, _, _ in records),

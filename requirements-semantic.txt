@@ -1,0 +1,5 @@
+# Optional local sentence encoder for Python 3.12. Use in VEYL's interpreter.
+onnxruntime>=1.20,<2
+numpy>=1.26,<3
+tokenizers>=0.20,<1
+huggingface-hub>=0.26,<2

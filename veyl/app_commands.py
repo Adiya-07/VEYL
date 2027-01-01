@@ -168,3 +168,67 @@ def run_app_command(text, controller, *, request_user=None, classify=None, windo
         return method(name, request_user=request_user)
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         return f"Application request refused: {exc}"
+
+
+def app_sequence(body, names, planner):
+    """Only accept explicit, ordered mentions. Never give the model the registry."""
+    allowed = {name.casefold(): ALIASES.get(name.casefold(), name.casefold()) for name in names}
+    pattern = "|".join(map(re.escape, sorted(allowed, key=len, reverse=True)))
+    mentions = re.findall(r"(?<![\w./\\-])(?:" + pattern + r")(?![\w./\\-])", body, re.I)
+    sequence = [allowed[m.casefold()] for m in mentions]
+    if not 2 <= len(sequence) <= 6 or len(set(sequence)) != len(sequence):
+        raise ValueError("Name two to six distinct supported apps.")
+    parts = re.split(r"\s*(?:,\s*(?:and )?|\s+(?:and then|and|then|plus)\s+)\s*", body, flags=re.I)
+    direct = [re.sub(r"^(?:open|launch|start|bring up|fire up) ", "", p, flags=re.I).casefold()
+              for p in parts]
+    if _OPEN.match(body):
+        if [allowed.get(p) for p in direct] != sequence:
+            raise ValueError("Each launch step needs a supported app.")
+        return sequence
+    prompt = """Return JSON {"open":["first literal app name","second literal app name"]} only
+if the sole goal is to launch these named applications in order. Preserve names exactly.
+For questions, conditions, exclusions, other tasks or ambiguity return {}."""
+    data = strict_json(planner.describe_goal(body, prompt))
+    if data != {"open": mentions}:
+        raise ValueError("I couldn't verify which apps to launch.")
+    return sequence
+
+
+def offer_apps(text, context, controller, planner, request_user):
+    from time import monotonic
+    from .followups import Followup
+    from .workflows import REVIEW_SECONDS
+    body = request_body(text).rstrip(".!")
+    if (not re.match(r"^(?:open|launch|start|bring up|fire up|i (?:need|want|would like)) ", body, re.I)
+            or not re.search(r",|\b(?:and|then|plus)\b", body, re.I)
+            or re.search(r"[./\\:?!]|\b(?:close|exit|if|unless|without|except|or|before|after|instead|only|file|folder|delete|move|copy|rename|send|type|edit|save|run|install|download)\b", body, re.I)):
+        return None
+    try:
+        names = (*APPS, *ALIASES, *registered_names())
+        if not any(re.search(r"\b" + re.escape(name) + r"\b", body, re.I) for name in names):
+            return None
+        sequence = app_sequence(body, names, planner)
+        targets = [controller.resolve_launch(name) for name in sequence]
+    except Exception:
+        return "I couldn't verify all the apps. Name each available app in launch order. Nothing launched."
+
+    def launch(value):
+        if value.casefold() != "accept apps":
+            return "Application plan cancelled."
+        done = []
+        name = sequence[0]
+        try:
+            if [controller.resolve_launch(item) for item in sequence] != targets:
+                return "An application changed. Nothing launched."
+            for name, target in zip(sequence, targets):
+                response = controller.open(name, request_user=request_user, expected=target)
+                done.append(response)
+                if response == "Application launch cancelled.":
+                    break
+        except (ValueError, OSError, RuntimeError) as exc:
+            done.append(f"Stopped at {name}. {exc}")
+        return "\n".join(done)
+
+    review = "Launch in order: " + " → ".join(sequence) + ". Reply 'accept apps' or cancel."
+    context.language_dialogue = Followup(review, launch, monotonic() + REVIEW_SECONDS, ("accept apps",))
+    return review

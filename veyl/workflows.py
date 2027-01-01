@@ -3,12 +3,15 @@
 Planning only reads metadata. Execution is sequential; every step keeps its
 normal permission checks and confirmation. Verified changes can be reviewed for rollback; failed steps never auto-reverse.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from .blank_files import check_creation_format, describe_creation
+from .language import typed_creation, looks_like_typed_creation
 from pathlib import Path
 import re
 from time import monotonic
 
 from .executor import workflow_guard
+from .objectives import record
 from .language import _ABSOLUTE, _CREATE_IN, _TOKEN, _unquote
 from .nlu import (is_negated, outside_quotes, parse_intent, parse_pdf_intent,
                   request_body, valid_component)
@@ -17,9 +20,9 @@ from .resolver import AmbiguousFile, discover, rename_target
 from .tools import TOOL_REGISTRY
 from .understanding import decode, fallback_allowed, unsafe_request
 from .validation import validate_arguments
-from .workflow_recovery import Journal, MUTATIONS, journal_message
+from .workflow_recovery import Journal, MUTATIONS, MAX_STEPS, journal_message
+from .adaptive import checkpoint, clarify_source, displaced_output, page_issue
 
-MAX_STEPS = 6
 MAX_REQUEST = 1800
 REVIEW_SECONDS = 180
 FILE_REF = re.compile(r"(?:it|that file|this file|that one|this one|that|this)", re.I)
@@ -52,7 +55,7 @@ def split_workflow(text):
     if not boundaries:
         return None
     if len(text) > MAX_REQUEST or len(boundaries) >= MAX_STEPS or unsafe_request(text) or is_negated(text):
-        raise PathDenied("Use two to six unconditional, explicit steps.")
+        raise PathDenied("Use two to twelve unconditional, explicit steps.")
     clauses = []
     start = 0
     for match in boundaries:
@@ -90,6 +93,7 @@ class Step:
     output: Path | None = None
     output_kind: str = ""
     consume: Path | None = None
+    last_page: bool = False
 
     @property
     def args(self):
@@ -97,16 +101,21 @@ class Step:
 
     def describe(self):
         args = self.args
+        if self.action == "create_zip":
+            return f"Archive only the files above into {self.output}"
         if self.action == "locate":
             return f"Locate {args['source']}"
         if self.action == "create_folder":
             return f"Create folder {self.output}"
         if self.action == "create_file":
-            return f"Create empty file {self.output}"
+            return f"Create {describe_creation(self.output)} {self.output}"
         if self.action == "pdf_create":
             return f"Create blank PDF {self.output} ({args['pages']} page(s))"
         if self.action == "list_directory":
             return f"List folder {args['directory']}"
+        if self.action == "pdf_rotate":
+            page = "the last page" if self.last_page else f"page {args['page']}"
+            return f"Rotate {page} of {args['source']} by {args['angle']} degrees → {self.output}"
         if self.action == "pdf_page_count":
             return f"Count PDF pages in {args['source']}"
         if self.action in {"move_file", "copy_file", "rename_file"}:
@@ -201,6 +210,8 @@ class Compiler:
         return self.expect(path, "missing", True)
 
     def emit(self, action, args, output=None, output_kind="", consume=None):
+        if action == "create_file":
+            check_creation_format(args["path"])
         if action != "locate":
             validate_arguments(action, args, TOOL_REGISTRY[action]["input_schema"])
         self.steps.append(Step(action, tuple(args.items()), tuple(self.checks.items()),
@@ -226,6 +237,9 @@ class Compiler:
         text = request_body(clause)
         if not text or unsafe_request(clause) or is_negated(clause):
             raise PathDenied("Specify one explicit supported action per step.")
+        count = re.fullmatch(r"count (?:the )?pages (?:in|of) (.+)", text, re.I)
+        if count:
+            text = "how many pages are in " + count[1]
         m = PDF_CREATE.fullmatch(text)
         if m:
             name = _unquote(m["name"])
@@ -236,8 +250,27 @@ class Compiler:
             target = self.new(self.path(name, True))
             self.emit("pdf_create", {"path": str(target), "pages": int(m["pages"] or 1)}, target, "file")
             return
+        typed = typed_creation(clause)
+        if typed is not None:
+            name, folder = typed
+            if folder:
+                if not valid_component(name):
+                    raise PathDenied("Use a simple filename with a specified folder.")
+                target = self.new(self.policy.check(self.folder(folder, True) / name, write=True))
+            else:
+                target = self.new(self.path(name, True))
+            self.emit("create_file", {"path": str(target)}, target, "file")
+            return
+        if looks_like_typed_creation(clause):
+            raise PathDenied("Specify an exact filename for the requested file type.")
         m = PDF_EXPORT.fullmatch(text)
-        pdf = parse_pdf_intent(m["operation"] if m else text)
+        operation = m["operation"] if m else text
+        # Validate the command shape now. Resolve the symbolic page only after
+        # verifying the source, which may itself be a previous step's output.
+        operation, last_page = re.subn(r"^rotate (?:the )?last page of ", "rotate page 1 of ", operation, flags=re.I)
+        pdf = parse_pdf_intent(operation)
+        if last_page and (not pdf or pdf["intent"] != "pdf_rotate"):
+            raise PathDenied("Specify a PDF rotation and output filename.")
         if pdf:
             action = pdf["intent"]
             if action not in {"pdf_page_count", "pdf_rotate", "pdf_extract"}:
@@ -259,6 +292,8 @@ class Compiler:
             if action == "pdf_extract" and args["start"] > args["end"]:
                 raise PathDenied("The first page must precede the last.")
             self.emit(action, args, target, "file")
+            if last_page:
+                self.steps[-1] = replace(self.steps[-1], last_page=True)
             return
         m = FOLDER_CREATE.fullmatch(text)
         if m:
@@ -322,16 +357,30 @@ class Workflow:
     steps: tuple
     initial: tuple
     expires: float
+    request_user: object = None
+    clauses: tuple = ()
+    workspace: object = None
+    completed_before: int = 0
+    retained: tuple = ()
+    rationale: tuple = ()
+    layout: tuple = ()
 
     def preview(self):
         lines = ["Review this workflow. No changes have been made."]
+        if self.completed_before:
+            lines[0] = f"Review this workflow. {self.completed_before} earlier step(s) verified. Only the remaining steps will run."
+        lines.extend(self.rationale)
         lines += [f"{i}. {step.describe()}" for i, step in enumerate(self.steps, 1)]
-        return "\n".join(lines + ["Type 'accept workflow' to start, or 'cancel'. Each write still requires confirmation.",
+        if self.clauses:
+            lines.append("To revise one step, say 'change step 2 to ...'.")
+        return "\n".join(lines + ["Type 'accept workflow' to start, or 'cancel'. Routine file steps may run immediately after acceptance.",
                                   "VEYL stops at the first failure or cancellation. Writes are journaled locally for reviewed rollback; nothing is automatically undone."])
 
     def run(self, context):
         state = dict(self.initial)
         completed = []
+        record(context, self, state, 0)
+        counts = {}
         if monotonic() > self.expires:
             return "Workflow expired. Request it again."
         def verify(requirements):
@@ -346,7 +395,14 @@ class Workflow:
             writes = {p for step in self.steps for p, write in step.checks if write}
             verify(tuple((p, p in writes) for p in state))
         except (OSError, ValueError) as exc:
-            return f"Workflow stopped before step 1: {exc}. No steps ran."
+            message = f"Workflow stopped before step 1: {exc}. No steps ran."
+            try:
+                index = displaced_output(self.steps, state, AccessPolicy.load())
+                if index is not None:
+                    message += checkpoint(context, self, state, 0, collision=index)
+            except (OSError, ValueError):
+                pass
+            return message
         journal = None
         if any(step.action in MUTATIONS for step in self.steps):
             try:
@@ -355,9 +411,19 @@ class Workflow:
                 return f"Workflow stopped before step 1: recovery journal unavailable ({exc}). No steps ran."
         for i, step in enumerate(self.steps, 1):
             declined = False
+            started_write = False
+            pages = None
             try:
                 verify(step.checks)
+                pages = page_issue(step, counts)
+                if step.last_page:
+                    args = step.args
+                    args["page"] = counts[args["source"]]
+                    step = replace(step, arguments=tuple(args.items()), last_page=False)
+                if pages is not None:
+                    raise PathDenied("Requested pages exceed the actual document length.")
                 if journal is not None and step.action in MUTATIONS:
+                    started_write = True
                     journal.before(i - 1)
                 if step.action == "locate":
                     context.remember(step.output)
@@ -367,7 +433,19 @@ class Workflow:
                     # own interactive confirmation, before any side effect.
                     token = workflow_guard.set(lambda: verify(step.checks))
                     try:
-                        outcome = context.execute(step.action, step.args)
+                        if step.action == "create_zip":
+                            from .archives import create_zip
+                            saved = create_zip(step.args["sources"], step.output,
+                                               request_user=self.request_user,
+                                               verify_inputs=lambda: verify(step.checks))
+                            if saved is None:
+                                outcome = {"error": "User declined this action."}
+                            else:
+                                context.remember(saved, output=True)
+                                outcome = {"result": saved, "output_path": saved,
+                                           "output_witness": path_witness(saved, AccessPolicy.load())}
+                        else:
+                            outcome = context.execute(step.action, step.args)
                     finally:
                         workflow_guard.reset(token)
                     if not isinstance(outcome, dict) or "error" in outcome:
@@ -404,6 +482,11 @@ class Workflow:
                 if journal is not None:
                     journal.verified(i - 1, step, context,
                                      state.get(step.output), outcome if step.action != "locate" else None)
+                if step.action == "pdf_page_count":
+                    counts[step.args["source"]] = result
+                elif step.action in MUTATIONS:
+                    counts.pop(str(step.output), None)
+                    counts.pop(str(step.consume), None)
                 if step.action == "list_directory":
                     detail = f"{len(result)} accessible entries"
                     if result:
@@ -413,36 +496,52 @@ class Workflow:
                 else:
                     detail = str(result)
                 completed.append(f"{i}. Completed: {step.describe()}\n{detail}")
+                record(context, self, state, i)
             except (KeyboardInterrupt, EOFError) as exc:
                 return self.stop_with_journal(journal, completed, i, "Cancelled.")
             except Exception as exc:
-                return self.stop_with_journal(journal, completed, i, str(exc), declined=declined)
+                message = self.stop_with_journal(journal, completed, i, str(exc), declined=declined,
+                                                 uncertain=started_write and not declined)
+                if started_write or declined or (journal is not None and not journal.stop_saved):
+                    return message
+                try:
+                    collision = displaced_output(self.steps[i-1:], state, AccessPolicy.load())
+                    return message + checkpoint(context, self, state, i-1, pages=pages,
+                                                collision=collision, retry=True)
+                except (OSError, ValueError):
+                    return message
         if journal is not None:
             try:
                 journal.finish()
             except (OSError, ValueError) as exc:
                 return f"All steps verified, but journal finalization failed: {exc}. Inspect recovery history." + journal_message(journal)
-        return f"Workflow completed: {len(completed)}/{len(self.steps)} steps.\n" + "\n".join(completed) + journal_message(journal)
+        verified, report = record(context, self, state, len(completed), finished=True).check()
+        headline = (f"Workflow completed: {len(completed)}/{len(self.steps)} steps." if verified
+                    else "Steps ran, but the final result could not be verified. Inspect the files before retrying.")
+        return "\n".join([headline, *completed, report]) + journal_message(journal)
 
-    def stop_with_journal(self, journal, completed, index, reason, *, declined=False):
+    def stop_with_journal(self, journal, completed, index, reason, *, declined=False, uncertain=True):
         notice = ""
         if journal is not None:
             try:
                 journal.stop(index - 1, declined=declined)
             except (OSError, ValueError) as exc:
                 notice = f"\nRecovery journal could not be updated: {exc}. Inspect before retrying."
-        return self.stopped(completed, index, reason) + journal_message(journal) + notice
+        return self.stopped(completed, index, reason, uncertain) + journal_message(journal) + notice
 
-    def stopped(self, completed, index, reason):
+    def stopped(self, completed, index, reason, uncertain=True):
         lines = [f"Workflow stopped at step {index}/{len(self.steps)}: {reason}",
                  f"{len(completed)} earlier step(s) verified; no later steps attempted."]
         if completed:
             lines += completed + ["Earlier changes remain. Use individual undo IDs where available."]
-        lines.append("Inspect the stopped step before retrying; execution might have changed a file before verification failed.")
+        if uncertain:
+            lines.append("Inspect the stopped step before retrying; execution might have changed a file before verification failed.")
+        else:
+            lines.append("The stopped step made no changes.")
         return "\n".join(lines)
 
 
-def offer_workflow(text, context, classify=None, *, policy=None, workspace=None):
+def offer_workflow(text, context, classify=None, *, policy=None, workspace=None, deadline=None):
     """Return None for non-workflow requests; failures never fall through."""
     try:
         clauses = split_workflow(text)
@@ -457,10 +556,16 @@ def offer_workflow(text, context, classify=None, *, policy=None, workspace=None)
             try:
                 compiler.compile_clause(clause, classify)
             except AmbiguousFile as exc:
+                question = clarify_source(context, compiler, clauses, index - 1, exc, classify,
+                                          deadline if deadline is not None else monotonic() + REVIEW_SECONDS)
+                if question:
+                    return question
                 raise PathDenied(f"Step {index}: {exc}\nRepeat the workflow using an exact filename or path.") from exc
             except Exception as exc:
                 raise PathDenied(f"Step {index}: {exc}") from exc
-        plan = Workflow(tuple(compiler.steps), tuple(compiler.initial.items()), monotonic() + REVIEW_SECONDS)
+        plan = Workflow(tuple(compiler.steps), tuple(compiler.initial.items()),
+                        deadline if deadline is not None else monotonic() + REVIEW_SECONDS,
+                        clauses=clauses, workspace=compiler.workspace)
         context.file_choice = context.language_dialogue = None
         context.workflow = plan
         return plan.preview()
@@ -483,6 +588,27 @@ def handle_workflow(context, text):
     if monotonic() > plan.expires:
         context.workflow = None
         return "Workflow expired. Request it again."
+    revision = re.fullmatch(r"(?:actually[, ]+)?(?:change|replace|edit) step (\d{1,2}) (?:to|with) (.+)", text.strip(), re.I)
+    if revision:
+        context.workflow = None
+        index = int(revision[1]) - 1
+        if not plan.clauses or not 0 <= index < len(plan.clauses):
+            return "Cannot edit that step. Repeat the workflow. No changes made."
+        clauses = list(plan.clauses)
+        clauses[index] = revision[2]
+        rebuilt = " then ".join(clauses)
+        try:
+            if split_workflow(rebuilt) != tuple(clauses):
+                raise PathDenied("Specify exactly one replacement action.")
+            policy = AccessPolicy.load()
+            if any(snapshot(path, policy) != witness for path, witness in plan.initial):
+                raise PathDenied("Workflow inputs changed.")
+        except (ValueError, OSError, RuntimeError) as exc:
+            return f"Revision refused: {exc} No steps ran."
+        result = offer_workflow(rebuilt, context, policy=policy, workspace=plan.workspace, deadline=plan.expires)
+        if context.workflow:
+            context.workflow = replace(context.workflow, expires=plan.expires)
+        return result
     if command in {"yes", "y", "ok", "okay", "accept plan", "review workflow"}:
         return plan.preview()
     context.workflow = None

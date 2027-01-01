@@ -12,6 +12,7 @@ Operations use the permission/confirmation layer; raw shell execution is not sup
 import sys
 from time import perf_counter, monotonic
 from .apps import AppController
+from .permissions import interactive_files, routine_files_enabled
 from .window_session import WindowSession
 from .ollama_planner import OllamaPlanner
 from .executor import execute_tool_call, print_history
@@ -33,7 +34,7 @@ BANNER = r"""
     \_/   |_____|  |_|  |_____|
 
 VEYL — Phase 4.4 (local desktop assistant) — running locally via Ollama
-Type a request in plain English, 'history' for actions, or 'quit' to exit.
+Type 'help' for commands and examples, 'history' for actions, or 'quit' to exit.
 """
 
 
@@ -43,8 +44,12 @@ def choose_pdf_save(source):
     return {"": "copy", "r": "replace"}.get(choice)
 
 
+@interactive_files
 def main():
     print(BANNER)
+    if routine_files_enabled():
+        print("Routine file changes run immediately in allowed folders. Edits save copies. "
+              "Deletion and permission changes still require confirmation.")
     cleanup_expired(show=print)
     last_cleanup = monotonic()
     try:
@@ -83,7 +88,7 @@ def main():
         from .router import route_request
         return route_request(text, planner=planner, context=context, apps=apps,
                              window_session=window_session, read_command=read_command,
-                             choose_save=choose_pdf_save)
+                             choose_save=None if routine_files_enabled() else choose_pdf_save)
 
     while True:
         try:
@@ -106,6 +111,7 @@ def main():
             context.workflow = None
             context.workflow_rollback = None
             context.file_choice = None
+            context.creation_type = None
             context.language_dialogue = None
             print_history()
             continue
@@ -119,6 +125,7 @@ def main():
             context.workflow = None
             context.workflow_rollback = None
             context.file_choice = None
+            context.creation_type = None
             context.language_dialogue = None
             if user_input.lower() not in {'recycle bin', 'recovery', 'list recovery'}:
                 context.clear()
@@ -138,7 +145,7 @@ def main():
             print("\nAction cancelled.")
             continue
         if contextual is not None:
-            print(contextual)
+            print(context.with_suggestions(contextual))
             continue
 
         if handle_undo(user_input):
@@ -166,7 +173,7 @@ def main():
             window_session.clear()
             print(f"\nRequest refused: {exc}")
             continue
-        print(f"\nveyl> {fast_result}")
+        print(f"\nveyl> {context.with_suggestions(fast_result)}")
         print(f"[{perf_counter() - started:.2f}s elapsed, including confirmation]")
 
 

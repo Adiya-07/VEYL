@@ -165,7 +165,7 @@ class SplitWindow:
         def confirm(target):
             if replace:
                 return confirm_replacement("Replace original", f"{ranges}\n\nSave both parts in {target} and remove {item[0]} after saving a verified sibling backup?")
-            return messagebox.askyesno("Confirm split", f"{ranges}\n\nSave both PDFs in a new folder?\n{target}")
+            return os.environ.get("VEYL_CONFIRM_FILES", "0") == "0" or messagebox.askyesno("Confirm split", f"{ranges}\n\nSave both PDFs in a new folder?\n{target}")
         try:
             result = split_copy(item, after, destination, confirm, replace=replace)
         except OriginalKept as exc:

@@ -116,7 +116,7 @@ class AppController:
             lines.append(name + ": " + status)
         return "\n".join(lines)
 
-    def open(self, value, *, request_user=None):
+    def resolve_launch(self, value):
         name = self._name(value)
         record = None
         if name in APPS:
@@ -126,6 +126,12 @@ class AppController:
             from .app_registry import registered_app
             record = registered_app(name)
             path = Path(record["path"])
+        return name, path, record
+
+    def open(self, value, *, request_user=None, expected=None):
+        name, path, record = self.resolve_launch(value)
+        if expected is not None and expected != (name, path, record):
+            raise PathDenied("Application changed during review.")
         previous = self.processes.get(name)
         if previous is not None and previous.poll() is None:
             self.current = name
@@ -137,6 +143,7 @@ class AppController:
                        RiskTier.REVERSIBLE_WRITE, request_user=request_user):
             return "Application launch cancelled."
         if record is not None:
+            from .app_registry import registered_app
             if registered_app(name) != record:
                 raise PathDenied("Application registration changed after approval.")
         elif _executable(name) != path:

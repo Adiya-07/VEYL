@@ -29,22 +29,65 @@ class SessionContext:
         self.memory_warning = None
         self.current_output = None
         self.recent_files = []
+        self.transfer_preference = None
+        self.goal_report = None
         self.workflow_running = False
         self.executor = execute_tool_call if executor is None else executor
         self.clear()
 
     def clear(self):
+        self.next_hint = None
+        self.copy_origin = None
+        self.paused = None
         self.workflow = None
         self.workflow_rollback = None
         self.file_choice = None
+        self.creation_type = None
         self.language_dialogue = None
         self.discovery_results = None
         self.document_properties = {}
         self.path = None
         self.fingerprint = None
         self.undo_id = None
+        self.last_change = None
         self.selection = ()
         self.selection_notice = "No active file selection. Search for files first."
+
+    def offer_creation_type(self, path):
+        """Ask for a type before creating a file; the choice is never approval."""
+        target = AccessPolicy.load().check(path, write=True)
+        from .language import needs_file_type
+        if not needs_file_type(target):
+            raise PathDenied("File type choice requires an ordinary extensionless name.")
+        self.clear()
+        self.creation_type = (target, monotonic() + 180)
+        return self.creation_type_prompt(target)
+
+    @staticmethod
+    def creation_type_prompt(target):
+        return (f"What type of file should {target.name!r} be?\n"
+                "1. TXT (empty text file)\n"
+                "2. PDF (one blank page)\n"
+                "3. No extension (empty file)\n"
+                "4. DOCX (blank Word document)\n"
+                "5. XLSX (blank Excel workbook)\n"
+                "6. ZIP (empty archive)\n"
+                "Reply with the file type, a number, or cancel. "
+                "No file has been created.")
+
+    def handle_creation_type(self, text):
+        pending = self.creation_type
+        if pending is None:
+            return None
+        target, expires = pending
+        self.creation_type = None
+        # Direct commands and conversational requests share the same draft
+        # transitions. Keep the verified destination and original expiry.
+        from .creation_dialogue import DocumentDraft
+        try:
+            return DocumentDraft(target.name, None, expires, target.parent).reply(text, self)
+        except (ValueError, OSError, RuntimeError) as exc:
+            return f"File request blocked: {exc}"
 
     def offer_file_choice(self, exc, resume, policy):
         """Store a bounded, verified choice; the reply is not itself consent."""
@@ -203,6 +246,13 @@ class SessionContext:
 
     def execute(self, name, args):
         """Track the last successful single-file mutation; never parse model prose."""
+        prior, origin = self.path, self.copy_origin
+        if name == "copy_file":
+            try:
+                source = AccessPolicy.load().check(args["source"])
+                origin = source, _selection_identity(source)
+            except (KeyError, OSError, ValueError, TypeError):
+                origin = None
         # A new search supersedes the active reference, including implicit undo.
         # Read-only directory listings preserve context; writes invalidate it.
         if name not in {"list_directory", "pdf_page_count"}:
@@ -221,6 +271,9 @@ class SessionContext:
                     self.path = Path(data["destination"])
                     self.fingerprint = data["fingerprint"]
                     self.undo_id = undo_id
+                    self.last_change = name
+                    if name == "copy_file" or (origin and Path(args.get("source", "")) == prior):
+                        self.copy_origin = origin
                 except (OSError, ValueError, RuntimeError, TypeError):
                     self.clear()
         if "error" not in outcome and name in {"create_file", "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert", "pdf_create"}:
@@ -236,7 +289,24 @@ class SessionContext:
                 "rename_file", "move_file", "copy_file", "create_file",
                 "pdf_rotate", "pdf_remove", "pdf_extract", "pdf_insert", "pdf_create"}:
             self._recent(self.path, output=True)
+        if "error" not in outcome and not self.workflow_running:
+            if name == "delete_file":
+                self.next_hint = "recycle bin"
+            elif self.path and name in {"create_file", "rename_file", "copy_file", "move_file"}:
+                self.next_hint = self.file_suggestions()
         return outcome
+
+    def file_suggestions(self):
+        if self.undo_id:
+            return "where is it | undo that"
+        if self.path and self.path.suffix.lower() == ".pdf":
+            return "how many pages are in it | rename it"
+        return "rename it | move it"
+
+    def with_suggestions(self, result):
+        """Show a hint once, without changing the result used by tools."""
+        hint, self.next_hint = self.next_hint, None
+        return f"{result}\nNext: {hint}" if hint else result
 
     def _recent(self, path, *, output=False, identity=None):
         # Reuse the metadata snapshot for the in-memory and persistent
@@ -310,7 +380,121 @@ class SessionContext:
             self.clear()
             raise
 
+    def verified_recent(self, command):
+        items = self.recent_files if command == "recent files" else [self.current_output]
+        verified = []
+        for item in filter(None, items):
+            try:
+                path = AccessPolicy.load().check(item[0])
+                if _selection_identity(path) == item[1]:
+                    verified.append(str(path))
+            except (OSError, ValueError):
+                continue
+        return "\n".join(verified) or "No verified files available."
+
+    def conversation_control(self, text):
+        command = " ".join(text.casefold().split()).rstrip(" .!?")
+        if command in {"replan goal", "repair goal"}:
+            from .objectives import replan
+            return replan(self)
+        if command in {"goal status", "check goal", "verify goal", "did it work", "did you finish"}:
+            if self.workflow:
+                return "Pending review. " + self.workflow.preview()
+            if self.goal_report:
+                return self.goal_report.check()[1]
+            return "No workflow results in this session."
+        if command in {"use the original", "switch to the original", "go back to the original",
+                       "use the previous file", "switch to the previous file", "go back to the previous file"}:
+            original = command.endswith("original")
+            item = self.copy_origin if original else next(
+                (entry for entry in self.recent_files if entry[0] != self.path), None)
+            if not item:
+                return "No matching file reference. Try recent files."
+            try:
+                path = AccessPolicy.load().check(item[0])
+                if _selection_identity(path) != item[1]:
+                    raise PathDenied("File changed.")
+                self.remember(path)
+                return self.location()
+            except (OSError, ValueError, RuntimeError):
+                return "That reference changed or is inaccessible. Specify the file again."
+        if command in {"pause", "hold on", "pause that", "wait a second"}:
+            if self.paused:
+                return "Already paused. Say resume or cancel."
+            for attr in ("workflow", "creation_type", "language_dialogue"):
+                draft = getattr(self, attr)
+                if draft is not None:
+                    self.paused = (attr, draft)
+                    setattr(self, attr, None)
+                    return "Paused. Say resume or cancel. The original time limit still applies."
+            return None
+        if self.paused:
+            if command in {"resume", "continue", "resume that", "pick up where we left off"}:
+                attr, draft = self.paused
+                self.paused = None
+                expiry = draft[1] if attr == "creation_type" else draft.expires
+                if monotonic() > expiry:
+                    return "Request expired. Please repeat it."
+                setattr(self, attr, draft)
+                if attr == "workflow":
+                    return draft.preview()
+                return self.creation_type_prompt(draft[0]) if attr == "creation_type" else draft.prompt()
+            if command in {"cancel", "stop", "never mind", "no"}:
+                self.paused = None
+                return "Paused request cancelled."
+            if command not in {"help", "recent files", "where is it", "where is it now",
+                               "where is the output", "what next", "semantic status"}:
+                self.paused = None
+        # A read-only aside must never become a filename, heading or folder.
+        if command in {"recent files", "where is it", "where is it now", "where is the output"}:
+            if command.startswith("where is it"):
+                try:
+                    return self.location()
+                except (ValueError, OSError, RuntimeError) as exc:
+                    return f"Cannot resolve reference: {exc}"
+            return self.verified_recent(command)
+        return None
+
     def handle(self, text, show=print):
+        self.next_hint = None
+        if not self.workflow_running:
+            reply = self.conversation_control(text)
+            if reply is not None:
+                return reply
+        if text.casefold().strip(" .?!") in {"what next", "what's next", "what should i do next",
+                                             "what can i do next", "suggestions", "next steps"}:
+            if self.workflow:
+                return self.workflow.preview()
+            if self.creation_type:
+                return self.creation_type_prompt(self.creation_type[0])
+            if self.language_dialogue:
+                return self.language_dialogue.prompt()
+            if self.path:
+                try:
+                    self.resolve()
+                    return "Next: " + self.file_suggestions()
+                except (OSError, ValueError, RuntimeError):
+                    return "That file is no longer available. Try 'recent files'."
+            return "Next: recent files | recycle bin | permissions | help"
+        from .help_commands import run_help_command
+        from .permission_commands import access_question
+        access = access_question(text)
+        if access is not None:
+            self.clear()
+            return access
+        help_reply = run_help_command(text)
+        if help_reply is not None:
+            # A help request is a new command, not a slot answer or
+            # confirmation of any earlier mutation.
+            self.workflow = None
+            self.workflow_rollback = None
+            self.file_choice = None
+            self.creation_type = None
+            self.language_dialogue = None
+            return help_reply
+        creation_reply = self.handle_creation_type(text)
+        if creation_reply is not None:
+            return creation_reply
         from .workflows import handle_workflow
         from .workflow_recovery import handle_workflow_recovery
         if not self.workflow_running:
@@ -325,6 +509,8 @@ class SessionContext:
         command = raw.rstrip("?! .")
         if is_context_clear(text):
             self.clear()
+            self.transfer_preference = None
+            self.goal_report = None
             self.recent_files.clear()
             self.current_output = None
             return "Session context cleared."
@@ -336,13 +522,27 @@ class SessionContext:
             return selection
         if self.language_dialogue is not None:
             dialogue = self.language_dialogue
+            from .creation_dialogue import DocumentDraft
+            from .followups import Followup
+            from .conversation import IntentChoice
+            if isinstance(dialogue, (DocumentDraft, Followup, IntentChoice)):
+                try:
+                    return dialogue.reply(text, self)
+                except (ValueError, OSError, RuntimeError) as exc:
+                    return f"File request refused: {exc}"
             accepted = not dialogue.plan.missing and text.strip().casefold() == "accept plan"
             reply, done = dialogue.handle(text)
             if done:
                 self.language_dialogue = None
                 if accepted and reply is None:
                     try:
-                        return dialogue.dispatch(dialogue.plan.command())
+                        dialogue.verify_reference(self)
+                        previous = self.undo_id
+                        result = dialogue.dispatch(dialogue.plan.command())
+                        if (dialogue.corrected and self.undo_id and previous != self.undo_id
+                                and self.last_change == dialogue.plan.intent + "_file"):
+                            self.transfer_preference = dialogue.plan.intent
+                        return result
                     except (OSError, ValueError, RuntimeError, TypeError) as exc:
                         return f"Request refused: {exc}"
             if reply is not None:
@@ -350,29 +550,21 @@ class SessionContext:
         choice = self.handle_file_choice(text)
         if choice is not None:
             return choice
-        if command in {"recent files", "where is the output"}:
-            items = self.recent_files if command == "recent files" else [self.current_output]
-            verified = []
-            for item in filter(None, items):
-                try:
-                    path = AccessPolicy.load().check(item[0])
-                    if _selection_identity(path) == item[1]:
-                        verified.append(str(path))
-                except (OSError, ValueError):
-                    continue
-            return "\n".join(verified) or "No verified files available."
         if command in {"show selected files", "show those files", "list those files",
                        "show these files", "where are those files", "where are they"}:
             return self.describe_selection()
         if command in {"how many files", "how many files are selected", "how many are selected",
                        "how many did you find"}:
             return self.describe_selection(count_only=True)
-        if UNDO_REQUEST.fullmatch(raw) and not raw.endswith("?"):
+        specific = re.fullmatch(r"(?:undo|reverse|revert) (?:the |that |my )?(?:last )?(move|copy|rename)[.!]?", raw)
+        if specific and self.last_change != specific[1] + "_file":
+            return "That isn't the latest verified change. Use 'undo list' to choose an action."
+        if (specific or UNDO_REQUEST.fullmatch(raw)) and not raw.endswith("?"):
             try:
                 return self.undo_latest(show=show)
             except (OSError, ValueError, RuntimeError, TypeError) as exc:
                 return f"Undo refused or failed: {exc}"
-        if command in {"where is it", "where is it now", "where is that file", "where is it?"}:
+        if command == "where is that file":
             try:
                 return self.location()
             except (OSError, ValueError, RuntimeError, TypeError) as exc:

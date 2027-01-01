@@ -16,6 +16,7 @@ class ModelSettings:
     num_thread: int | None = None
     warnings: tuple[str, ...] = ()
     compact_prompt: bool = True
+    timeout_seconds: int = 180
 
     @classmethod
     def load(cls, environ=None):
@@ -40,12 +41,13 @@ class ModelSettings:
 
         context = integer("VEYL_OLLAMA_CONTEXT", 4096, 4096, 8192)
         threads = integer("VEYL_OLLAMA_THREADS", None, 1, 64)
+        timeout = integer("VEYL_OLLAMA_TIMEOUT", 180, 15, 600)
         profile = environ.get("VEYL_OLLAMA_PROMPT", "compact").casefold()
         if profile not in {"compact", "full"}:
             warnings.append("Invalid VEYL_OLLAMA_PROMPT; using compact.")
             profile = "compact"
         return cls(keep_alive=seconds, num_ctx=context, num_thread=threads,
-                   warnings=tuple(warnings), compact_prompt=profile == "compact")
+                   warnings=tuple(warnings), compact_prompt=profile == "compact", timeout_seconds=timeout)
 
     def options(self, temperature=0, *, prediction_limit=None):
         options = {"temperature": temperature, "num_ctx": self.num_ctx}
@@ -133,6 +135,7 @@ class PerformanceStats:
         messages.append(f"Context: {settings.num_ctx} tokens; keep alive: {settings.keep_alive}s; "
                         f"threads: {settings.num_thread or 'automatic'}; "
                         f"prompt: {'compact' if settings.compact_prompt else 'full'}.")
+        messages.append(f"Ollama HTTP inactivity timeout: {settings.timeout_seconds}s (connect up to 5s).")
         messages.append("Timing samples retain the most recent 128 successful calls/routes. "
                         "Context-only commands and filesystem work done outside routing are not timed.")
         messages.extend(settings.warnings)
