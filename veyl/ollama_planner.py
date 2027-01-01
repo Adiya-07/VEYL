@@ -182,7 +182,22 @@ class OllamaPlanner:
             except (ValueError, RuntimeError, OSError):
                 pass
         self.performance.cache_misses += 1
-        raw = self._classify(text, model_prompt(self.settings.compact_prompt), goal=contextual)
+        from .argument_binding import LOCAL
+        from .nlu import strict_json
+        from .understanding import INTENT_SCHEMA, OPERATIONS, argument_prompt
+        raw = self._classify(text, model_prompt(self.settings.compact_prompt), goal=contextual,
+                             schema=INTENT_SCHEMA)
+        try:
+            decision = strict_json(raw)
+        except (TypeError, ValueError):
+            return raw
+        if isinstance(decision, dict) and set(decision) == {"intent"}:
+            intent = decision["intent"]
+            if isinstance(intent, str) and intent in OPERATIONS and intent not in LOCAL:
+                raw = self._classify(text, argument_prompt(intent), goal=contextual)
+                proposal = strict_json(raw)
+                if not isinstance(proposal, dict) or proposal.get("intent") not in (intent, "clarify"):
+                    raise ValueError("The argument extractor changed the action.")
         try:
             interpretation = decode(raw, text)
             if interpretation is not None and not interpretation.missing:
@@ -196,11 +211,11 @@ class OllamaPlanner:
     def classify(self, text):
         return self._classify(text, PROMPT)
 
-    def _classify(self, text, prompt, *, prediction_limit=350, goal=False):
+    def _classify(self, text, prompt, *, prediction_limit=350, goal=False, schema=None):
         response = self._measure(
             _chat, model=self.select_model(text, goal=goal),
             messages=[{"role": "system", "content": prompt}, {"role": "user", "content": text}],
-            format="json", options=self.settings.options(prediction_limit=prediction_limit),
+            format=schema or "json", options=self.settings.options(prediction_limit=prediction_limit),
             keep_alive=self.settings.keep_alive)
         return response["message"]["content"]
 

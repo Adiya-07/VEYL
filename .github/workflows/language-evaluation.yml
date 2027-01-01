@@ -42,7 +42,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, subprocess, sys
-          from veyl.evaluation_cases import PAIRED_CASES
+          from veyl.evaluation_cases import PAIRED_CASES, FINAL_CASES
           script = """
           import json, os, sys
           from veyl import benchmark
@@ -53,14 +53,18 @@ jobs:
           print(json.dumps(benchmark.language_benchmark(model, unseen=True)))
           """
           import textwrap
-          for label, folder in (("before", "baseline"), ("after", ".")):
-              output = subprocess.check_output([sys.executable, "-c", textwrap.dedent(script)],
-                                               cwd=folder, text=True, input=json.dumps(PAIRED_CASES))
-              report = json.loads(output)
-              report["suite"] = "paired-v2"
-              for case in report.pop("cases"):
-                  print(label, "CASE", json.dumps(case))
-              print(label, "SCORES", json.dumps(report))
-              if report["errors"] == report["total"]:
-                  raise SystemExit("No usable interpretations")
+          failed = False
+          for suite, cases in (("paired-v2", PAIRED_CASES), ("paired-v3", FINAL_CASES)):
+              for label, folder in (("before", "baseline"), ("after", ".")):
+                  output = subprocess.check_output([sys.executable, "-c", textwrap.dedent(script)],
+                                                   cwd=folder, text=True, input=json.dumps(cases))
+                  report = json.loads(output)
+                  report["suite"] = suite
+                  for case in report.pop("cases"):
+                      print(suite, label, "CASE", json.dumps(case))
+                  print(label, "SCORES", json.dumps(report))
+                  if label == "after" and report["errors"] == report["total"]:
+                      failed = True
+          if failed:
+              raise SystemExit("No usable interpretations")
           PY

@@ -1326,3 +1326,13 @@ Compare `intent_matches` and `correct` for the new path. The old raw slot
 metric does not credit arguments intentionally omitted by an intent-only
 model. The evaluation checks symbolic references without opening user files.
 Session tests separately check stale and missing references.
+
+The first classification call now requests a JSON schema containing only
+the intent. For operations outside the eight local binders, a second call
+is restricted to that operation's arguments and may decline. A different
+action is rejected. This requires Ollama structured output support.
+
+The workflow also runs paired-v3, a second 16-case set frozen after the
+initial paired-v2 format failure. The two sets are scored separately.
+The previous interpreter runs first. Scores measure single-turn interpretation
+and validation, excluding execution, application availability and GUI routing.

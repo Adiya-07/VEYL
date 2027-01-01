@@ -53,3 +53,15 @@ class BindingTests(TestCase):
         path.write_text("changed")
         self.assertIn("changed", ctx.handle("accept plan"))
         dispatch.assert_not_called()
+
+    def test_stage_contract_and_action_lock(self):
+        from veyl.ollama_planner import OllamaPlanner
+        planner = OllamaPlanner("fixture")
+        with patch("veyl.ollama_planner._chat", return_value={"message":{"content":'{"intent":"move"}'}}) as chat:
+            text = "Please relocate it into Submissions."
+            self.assertEqual(decode(planner.understand(text), text).values["folder"], "Submissions")
+            self.assertFalse(chat.call_args.kwargs["format"]["additionalProperties"])
+            chat.assert_called_once()
+        with patch.object(planner, "_classify", side_effect=['{"intent":"resize_image"}', '{"intent":"delete"}']):
+            with self.assertRaisesRegex(ValueError, "changed the action"):
+                planner.understand("resize cover.png to 200 pixels")

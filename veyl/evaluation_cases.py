@@ -19,3 +19,24 @@ PAIRED_CASES = (
     ("The new folder has been there for months", None, {}),
     ("I managed to rename summary.txt myself", None, {}),
 )
+
+# Separate first-run comparison after the v2 response-format failure.
+FINAL_CASES = (
+    ('Please duplicate "Project brief.docx" into "Shared Notes"', "copy",
+     {"source": "Project brief.docx", "folder": "Shared Notes"}),
+    ("Change the name of cover.pdf to Front", "rename", {"source": "cover.pdf", "name": "Front"}),
+    ("Please relocate it into Coursework", "move", {"source": "it", "folder": "Coursework"}),
+    ("Help me find attendance.xlsx", "locate", {"source": "attendance.xlsx"}),
+    ("Can you convert profile.jpg to png", "convert", {"source": "profile.jpg", "format": "png"}),
+    ("Please make lesson.mp4 smaller", "compress", {"source": "lesson.mp4"}),
+    ("I need a blank file called midterm.txt", "create_file", {"name": "midterm.txt"}),
+    ('Set up a new folder named "Lab Work"', "create_folder", {"name": "Lab Work"}),
+    ("I want a duplicate of this file", "copy", {"source": "this file"}),
+    ("Could you rename index.html for me", "rename", {"source": "index.html"}),
+    ("I need to move expenses.csv", "move", {"source": "expenses.csv"}),
+    ("Please prepare an empty file", "create_file", {}),
+    ("They made a copy of scores.csv", None, {}),
+    ("My new folder is full of screenshots", None, {}),
+    ("I moved the file by accident", None, {}),
+    ("That is the name of my old file", None, {}),
+)
