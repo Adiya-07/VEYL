@@ -285,14 +285,63 @@ LANGUAGE_CASES = (
 )
 
 
-def language_benchmark(model):
+# Fixed before running inference. Keep these out of prompts, training and routing rules.
+UNSEEN_CASES = (
+    ('Could you keep a spare of "unit three.pdf" under Revision', "copy",
+     {"source": "unit three.pdf", "folder": "Revision"}),
+    ("The name on tmp.txt should be Final", "rename", {"source": "tmp.txt", "name": "Final"}),
+    ("Please relocate it into Submissions", "move", {"source": "it", "folder": "Submissions"}),
+    ("Any idea where I left fees.xlsx", "locate", {"source": "fees.xlsx"}),
+    ("I need portrait.png in jpg format", "convert", {"source": "portrait.png", "format": "jpg"}),
+    ("Could you shrink demo.mp4 a bit", "compress", {"source": "demo.mp4"}),
+    ("Get a blank file ready for me called algbra.txt", "create_file", {"name": "algbra.txt"}),
+    ("I'd like a separate folder named LabReports", "create_folder", {"name": "LabReports"}),
+    ("I need another copy of it", "copy", {"source": "it"}),
+    ("Let's give draft.docx a different name", "rename", {"source": "draft.docx"}),
+    ("Please move it out of here", "move", {"source": "it"}),
+    ("Can you set up a blank file for me", "create_file", {}),
+    ("I made a backup of lab.txt last night", None, {}),
+    ("I usually move my notes to Archive on Fridays", None, {}),
+    ("You helped me rename timetable.pdf yesterday", None, {}),
+    ("The new file is already in Submissions", None, {}),
+)
+
+
+def score_language_response(row, raw):
+    """Measure intent and literal arguments separately from production validation."""
+    from .nlu import strict_json
+    from .understanding import decode
+    try:
+        data = strict_json(raw)
+        if (not isinstance(data, dict) or not isinstance(data.get("intent"), str)
+                or not isinstance(data.get("slots"), dict)):
+            raise ValueError
+        row["raw_intent"] = data["intent"]
+        row["raw_slots"] = {k: v for k, v in data["slots"].items() if v != ""}
+        row["raw_match"] = (row["raw_intent"] == (row["expected"] or "clarify")
+                            and row["raw_slots"] == row["expected_slots"])
+    except (TypeError, ValueError, RecursionError):
+        row["error"] = "malformed response"
+        return
+    try:
+        result = decode(raw, row["phrase"])
+    except (ValueError, TypeError, RuntimeError, OSError) as exc:
+        row["error"] = "invalid proposal"
+        row["reason"] = str(exc)
+        return
+    row["intent"] = result.intent if result else None
+    row["slots"] = result.values if result else {}
+    row["correct"] = (row["intent"], row["slots"]) == (row["expected"], row["expected_slots"])
+
+
+def language_benchmark(model, *, unseen=False):
     """Measure the production interpreter alone. No command dispatch or file access."""
     from .ollama_planner import OllamaPlanner, local_tag
-    from .understanding import decode, fallback_allowed
+    from .understanding import fallback_allowed
 
     planner = OllamaPlanner(model=local_tag(model))
     rows = []
-    for phrase, intent, slots in LANGUAGE_CASES:
+    for phrase, intent, slots in (UNSEEN_CASES if unseen else LANGUAGE_CASES):
         row = dict(phrase=phrase, expected=intent, expected_slots=slots, correct=False)
         rows.append(row)
         if not fallback_allowed(phrase):
@@ -304,22 +353,19 @@ def language_benchmark(model):
         except Exception as exc:
             row["error"] = type(exc).__name__
         else:
-            try:
-                result = decode(raw, phrase)
-                row["intent"] = result.intent if result else None
-                row["slots"] = result.values if result else {}
-                row["correct"] = (row["intent"], row["slots"]) == (intent, slots)
-            except (ValueError, TypeError, RuntimeError, OSError):
-                row["error"] = "invalid proposal"
+            score_language_response(row, raw)
         row["ms"] = round((perf_counter() - start) * 1000, 2)
     times = [r["ms"] for r in rows if r["correct"]]
     return {"model": model, "total": len(rows), "correct": len(times),
+            "suite": "unseen-v1" if unseen else "language-v1",
+            "raw_matches": sum(bool(r.get("raw_match")) for r in rows),
+            "matching_but_rejected": sum(bool(r.get("raw_match")) and not r["correct"] for r in rows),
             "unwanted_proposals": sum(r["expected"] is None and r.get("intent") is not None for r in rows),
             "errors": sum("error" in r for r in rows),
             "median_correct_ms": median(times) if times else None, "cases": rows}
 
 
-def compare_reasoning(models=None, *, language=False):
+def compare_reasoning(models=None, *, language=False, unseen=False):
     from .ollama_planner import _call_ollama, local_tag
     if not models:
         names = installed_candidates()
@@ -332,8 +378,9 @@ def compare_reasoning(models=None, *, language=False):
             raise ValueError("Specify only installed local tags.")
     if not names:
         raise ValueError("No matching installed models. Supply --models with installed tags.")
-    evaluate = language_benchmark if language else reasoning_benchmark
-    return [evaluate(name) for name in names]
+    if language or unseen:
+        return [language_benchmark(name, unseen=unseen) for name in names]
+    return [reasoning_benchmark(name) for name in names]
 
 
 def main(argv=None):
@@ -345,14 +392,15 @@ def main(argv=None):
     parser.add_argument("--summary", action="store_true", help="Print a short comparison with --models.")
     parser.add_argument("--installed", action="store_true", help="Compare installed small models and the configured baseline.")
     suite = parser.add_mutually_exclusive_group()
+    suite.add_argument("--unseen", action="store_true", help="Run the frozen indirect-language suite.")
     suite.add_argument("--language", action="store_true", help="Score exact interpretations, missing details and abstentions.")
     suite.add_argument("--reasoning", action="store_true", help="Score installed models on multi-step and indirect requests.")
     args = parser.parse_args(argv)
-    if args.reasoning or args.language:
+    if args.reasoning or args.language or args.unseen:
         if args.live or args.summary or (args.installed and args.models):
             parser.error("Use one benchmark suite alone or with --models.")
         try:
-            print(json.dumps(compare_reasoning(args.models, language=args.language), indent=2))
+            print(json.dumps(compare_reasoning(args.models, language=args.language, unseen=args.unseen), indent=2))
         except Exception as exc:
             parser.error(f"Ollama benchmark unavailable ({type(exc).__name__}): {exc}")
         return

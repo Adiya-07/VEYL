@@ -1292,3 +1292,18 @@ and the median time for correct responses. An incomplete request must leave
 the missing argument empty. A statement needs an explicit clarification
 response. Timeouts and malformed responses count as failures. No proposed
 action runs. The separate `--reasoning` suite evaluates multi-step goals.
+
+### Frozen language evaluation
+
+Run `python -m veyl.benchmark --unseen --models qwen2.5:3b` with that tag
+installed. The 16 synthetic cases in unseen-v1 cover eight complete requests,
+four incomplete requests and four statements. Keep them out of prompts and
+training data. A rerun after tuning on failures is a regression check.
+
+`raw_matches` checks the predicted intent and nonempty literal arguments.
+`correct` additionally requires VEYL to validate the proposal. Inspect the
+reason on rejected matches. The model might have invented supporting
+evidence, or a validator might reject a reasonable interpretation.
+`unwanted_proposals` counts statements that passed validation as actions.
+The benchmark never executes those proposals. Timing includes local inference
+and validation, and may include loading the model on the first request.

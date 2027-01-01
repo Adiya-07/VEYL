@@ -1,0 +1,47 @@
+name: VEYL language evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/phase-4-stabilization-model-timeout]
+    paths: [.github/workflows/language-evaluation.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen2.5:1.5b', 'qwen2.5:3b']
+    env:
+      MODEL: ${{ matrix.model }}
+      OLLAMA_HOST: http://127.0.0.1:11434
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Start local CPU inference
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
+          curl --retry 10 --retry-connrefused --retry-delay 2 -fsS "$OLLAMA_HOST/api/version"
+          docker exec ollama ollama pull "$MODEL" >pull.log 2>&1 || { tail -c 1000 pull.log; exit 1; }
+          curl -fsS "$OLLAMA_HOST/api/tags"
+      - name: Score frozen synthetic inputs without tool execution
+        run: |
+          python -m veyl.benchmark --unseen --models "$MODEL" >results.json
+          python - <<'PY'
+          import json
+          report = json.load(open("results.json"))[0]
+          for case in report.pop("cases"):
+              print("CASE", json.dumps(case))
+          print("SCORES", json.dumps(report))
+          if report["errors"] == report["total"]:
+              raise SystemExit("No usable interpretations")
+          PY

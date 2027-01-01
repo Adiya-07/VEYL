@@ -29,3 +29,20 @@ class LanguageMeasurement(TestCase):
             result = language_benchmark("fixture")
         self.assertEqual(result["unwanted_proposals"], 1)
         self.assertEqual(result["correct"], 0)
+
+    def test_unseen_targets_and_rejection_diagnostics(self):
+        from veyl.benchmark import UNSEEN_CASES
+        answers = {text: json.dumps(dict(intent=intent or "clarify", slots=slots,
+                   evidence=("spare" if '"' in text else text) if intent else ""))
+                   for text, intent, slots in UNSEEN_CASES}
+        self.assertFalse(set(answers).intersection(t for t, _, _ in LANGUAGE_CASES))
+        with patch("veyl.ollama_planner.OllamaPlanner.understand", side_effect=answers.__getitem__):
+            result = language_benchmark("fixture", unseen=True)
+            self.assertEqual(result["correct"], len(UNSEEN_CASES))
+            self.assertEqual(result["matching_but_rejected"], 0)
+            first = next(iter(answers))
+            answers[first] = answers[first].replace('"spare"', '"invented"')
+            result = language_benchmark("fixture", unseen=True)
+            self.assertEqual(result["raw_matches"], len(UNSEEN_CASES))
+            self.assertEqual(result["matching_but_rejected"], 1)
+            self.assertEqual(result["correct"], len(UNSEEN_CASES) - 1)
